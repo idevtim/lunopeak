@@ -7,7 +7,7 @@ use crate::models::SPEND_SLOT_MS;
 use crate::pricing;
 use anyhow::Result;
 use chrono::{DateTime, Datelike, Duration as ChronoDuration, Local, NaiveDate, Timelike, Utc};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -166,6 +166,7 @@ fn parse_session_file(path: &Path, subagents: &[PathBuf]) -> Option<Session> {
     // back to the tool that emitted them.
     let mut tool_use_index: HashMap<String, String> = HashMap::new();
     let mut prev_tool: Option<String> = None;
+    let mut billed: HashSet<String> = HashSet::new();
 
     for line in reader.lines().map_while(Result::ok) {
         if line.is_empty() {
@@ -227,7 +228,10 @@ fn parse_session_file(path: &Path, subagents: &[PathBuf]) -> Option<Session> {
                     .and_then(|v| v.as_str())
                     .map(str::to_string);
             }
-            if let Some(u) = msg.and_then(|m| m.get("usage")) {
+            if let Some(u) = msg
+                .and_then(|m| m.get("usage"))
+                .filter(|_| first_billing(&mut billed, &value))
+            {
                 let turn = turn_usage(u);
                 if let Some(m) = msg.and_then(|m| m.get("model")).and_then(|v| v.as_str()) {
                     let turn_cost = pricing::cost_of(m, &turn, timestamp.or(start_ts));
@@ -381,6 +385,19 @@ fn turn_usage(u: &serde_json::Value) -> TokenUsage {
     }
 }
 
+/// Claude Code writes one transcript line per content block of an API
+/// response (thinking, text, each tool call), and every one of them repeats
+/// the response's full `usage`. Bill only the first line of each
+/// `(message.id, requestId)`; a line without a message id is always billed.
+/// Repeats sit in the same file, so one set per transcript is enough.
+pub(crate) fn first_billing(seen: &mut HashSet<String>, line: &serde_json::Value) -> bool {
+    let Some(id) = line.get("message").and_then(|m| m.get("id")).and_then(|v| v.as_str()) else {
+        return true;
+    };
+    let req = line.get("requestId").and_then(|v| v.as_str()).unwrap_or("");
+    seen.insert(format!("{id}\u{0}{req}"))
+}
+
 fn add_usage(total: &mut TokenUsage, turn: &TokenUsage) {
     total.input += turn.input;
     total.output += turn.output;
@@ -391,23 +408,42 @@ fn add_usage(total: &mut TokenUsage, turn: &TokenUsage) {
 
 /// Subagent transcripts belonging to a main session file. Claude Code writes
 /// each Task/Agent run to `<project>/<session-id>/subagents/agent-<id>.jsonl`
-/// (next to an `agent-<id>.meta.json`, read by `subagent_run` and the live scanner); the parent transcript
-/// only records the subagent's final result, never its tokens. Sorted for a
-/// stable cache stamp.
+/// (next to an `agent-<id>.meta.json`, read by `subagent_run` and the live scanner),
+/// and each agent a Workflow starts one level deeper, under
+/// `subagents/workflows/<run id>/`. The parent transcript only records a
+/// subagent's final result, never its tokens. Sorted for a stable cache stamp.
 pub fn subagent_files(session_file: &Path) -> Vec<PathBuf> {
     let Some(stem) = session_file.file_stem() else {
         return Vec::new();
     };
-    let dir = session_file.with_file_name(stem).join("subagents");
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut files: Vec<PathBuf> = entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("jsonl"))
-        .collect();
+    let mut files = subagent_transcripts(&session_file.with_file_name(stem).join("subagents"));
     files.sort();
+    files
+}
+
+/// Every `agent-*.jsonl` in a session's `subagents/` folder plus those in
+/// each `subagents/workflows/<run id>/` folder, which also holds the run's
+/// `journal.jsonl` (not a transcript, so the `agent-` prefix matters). Unsorted.
+pub fn subagent_transcripts(dir: &Path) -> Vec<PathBuf> {
+    fn jsonl_in(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        out.extend(entries.flatten().map(|e| e.path()).filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("agent-") && n.ends_with(".jsonl"))
+        }));
+    }
+    let mut files = Vec::new();
+    jsonl_in(dir, &mut files);
+    if let Ok(runs) = std::fs::read_dir(dir.join("workflows")) {
+        for run in runs.flatten() {
+            if run.file_type().is_ok_and(|t| t.is_dir()) {
+                jsonl_in(&run.path(), &mut files);
+            }
+        }
+    }
     files
 }
 
@@ -487,6 +523,7 @@ fn add_subagent_spend(
         return 0.0;
     };
     let mut cost = 0.0;
+    let mut billed: HashSet<String> = HashSet::new();
     for line in BufReader::new(file).lines().map_while(Result::ok) {
         // Cheap pre-filter: most lines are tool results and user turns.
         if !line.contains("\"usage\"") {
@@ -495,7 +532,9 @@ fn add_subagent_spend(
         let Ok(value): Result<serde_json::Value, _> = serde_json::from_str(&line) else {
             continue;
         };
-        if value.get("type").and_then(|v| v.as_str()) != Some("assistant") {
+        if value.get("type").and_then(|v| v.as_str()) != Some("assistant")
+            || !first_billing(&mut billed, &value)
+        {
             continue;
         }
         let msg = value.get("message");
@@ -642,6 +681,7 @@ pub fn scan_detail(id: &str) -> Option<SessionDetail> {
     let mut events: Vec<SessionEvent> = Vec::new();
     let mut files_modified: Vec<String> = Vec::new();
     let mut files_seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut billed: HashSet<String> = HashSet::new();
 
     for line in reader.lines().map_while(Result::ok) {
         if line.is_empty() {
@@ -730,7 +770,10 @@ pub fn scan_detail(id: &str) -> Option<SessionDetail> {
                         .and_then(|v| v.as_str())
                         .map(str::to_string);
                 }
-                if let Some(u) = msg.and_then(|m| m.get("usage")) {
+                if let Some(u) = msg
+                    .and_then(|m| m.get("usage"))
+                    .filter(|_| first_billing(&mut billed, &value))
+                {
                     let turn = turn_usage(u);
                     if let Some(m) = msg.and_then(|m| m.get("model")).and_then(|v| v.as_str()) {
                         cost += pricing::cost_of(m, &turn, Some(ts));
@@ -1796,6 +1839,46 @@ mod tests {
         .to_string()
     }
 
+    /// Claude Code splits one API response into a line per content block,
+    /// each carrying the full usage. The main transcript and a subagent's
+    /// both bill such a response once; a new message id is a new call.
+    #[test]
+    fn repeated_content_block_lines_bill_once() {
+        let line = |id: &str, req: &str, block: &str| {
+            serde_json::json!({
+                "type": "assistant",
+                "timestamp": "2026-10-20T12:00:00.000Z",
+                "requestId": req,
+                "message": {
+                    "id": id,
+                    "model": "claude-sonnet-5-5",
+                    "content": [{ "type": block }],
+                    "usage": { "input_tokens": 1_000, "output_tokens": 100 }
+                }
+            })
+            .to_string()
+        };
+        let lines = [
+            line("msg_1", "req_1", "thinking"),
+            line("msg_1", "req_1", "text"),
+            line("msg_1", "req_1", "tool_use"),
+            line("msg_2", "req_2", "text"),
+        ]
+        .join("\n");
+        let dir = tempfile::tempdir().unwrap();
+        let main = dir.path().join("parent.jsonl");
+        let sub = dir.path().join("agent-x.jsonl");
+        std::fs::write(&main, &lines).unwrap();
+        std::fs::write(&sub, &lines).unwrap();
+
+        let alone = parse_session_file(&main, &[]).unwrap();
+        assert_eq!(alone.usage.input, 2_000);
+        assert_eq!(alone.usage.output, 200);
+        let rolled = parse_session_file(&main, &[sub]).unwrap();
+        assert_eq!(rolled.usage.input, 4_000);
+        assert!((rolled.subagent_cost_usd - alone.cost_usd).abs() < 1e-9);
+    }
+
     #[test]
     fn subagent_run_reads_meta_and_prefers_transcript_model() {
         let dir = tempfile::tempdir().unwrap();
@@ -1878,17 +1961,23 @@ mod tests {
         .unwrap();
         std::fs::write(sub_dir.join("agent-a1.meta.json"), "{}").unwrap();
 
+        // A Workflow's agents sit one level deeper, beside its journal.
+        let wf_dir = sub_dir.join("workflows").join("wf_1");
+        std::fs::create_dir_all(&wf_dir).unwrap();
+        std::fs::write(wf_dir.join("agent-w1.jsonl"), assistant_line(ts, "claude-sonnet-5-5", 4_000, 400)).unwrap();
+        std::fs::write(wf_dir.join("journal.jsonl"), r#"{"type":"launched"}"#).unwrap();
+
         let subs = subagent_files(&main);
-        assert_eq!(subs.len(), 1, "meta.json must be ignored");
+        assert_eq!(subs.len(), 2, "meta.json and journal.jsonl must be ignored");
 
         let alone = parse_session_file(&main, &[]).unwrap();
         let rolled = parse_session_file(&main, &subs).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
 
-        assert_eq!(rolled.usage.input, 3_000);
-        assert_eq!(rolled.usage.output, 300);
+        assert_eq!(rolled.usage.input, 7_000);
+        assert_eq!(rolled.usage.output, 700);
         assert_eq!(rolled.message_count, alone.message_count);
-        assert_eq!(rolled.subagent_count, 1);
+        assert_eq!(rolled.subagent_count, 2);
         assert!(rolled.subagent_cost_usd > 0.0);
         assert!((rolled.cost_usd - alone.cost_usd - rolled.subagent_cost_usd).abs() < 1e-9);
         let day_total: f64 = rolled.cost_by_day.values().sum();

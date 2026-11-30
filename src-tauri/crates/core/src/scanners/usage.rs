@@ -20,7 +20,7 @@ use crate::scanners::cursor_web;
 use crate::scanners::sessions;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use rayon::prelude::*;
@@ -1421,11 +1421,14 @@ struct ClaudeLine {
     #[serde(rename = "type")]
     kind: Option<String>,
     timestamp: Option<String>,
+    #[serde(rename = "requestId")]
+    request_id: Option<String>,
     message: Option<ClaudeMessage>,
 }
 
 #[derive(Debug, Deserialize)]
 struct ClaudeMessage {
+    id: Option<String>,
     model: Option<String>,
     usage: Option<ClaudeUsageBlob>,
 }
@@ -1464,6 +1467,9 @@ fn read_claude_turns(path: &Path, cutoff_7d: i64) -> Vec<ClaudeTurn> {
     };
     let reader = BufReader::new(file);
     let mut turns = Vec::new();
+    // One line per content block, each repeating the response's usage: bill
+    // a `(message.id, requestId)` once (see `sessions::first_billing`).
+    let mut billed: HashSet<String> = HashSet::new();
     for line in reader.lines().map_while(Result::ok) {
         if line.is_empty() {
             continue;
@@ -1482,6 +1488,12 @@ fn read_claude_turns(path: &Path, cutoff_7d: i64) -> Vec<ClaudeTurn> {
         }
         let Some(msg) = parsed.message else { continue };
         let Some(usage) = msg.usage else { continue };
+        if let Some(id) = &msg.id {
+            let req = parsed.request_id.as_deref().unwrap_or("");
+            if !billed.insert(format!("{id}\u{0}{req}")) {
+                continue;
+            }
+        }
         turns.push(ClaudeTurn {
             ts,
             model: msg.model,
