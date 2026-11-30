@@ -54,75 +54,80 @@ export function BarChart({
   return (
     <div className={cn("w-full", height === "fill" && "flex min-h-0 flex-1 flex-col", className)}>
       <div
-        className={cn("relative flex items-end", height === "fill" && "flex-1", gapClassName)}
+        className={cn("relative", height === "fill" && "flex-1")}
         style={height === "fill" ? { minHeight: minFillHeight } : { height }}
         role="img"
         aria-label="Bar chart"
         onMouseLeave={() => setHovered(null)}
       >
-        {data.map((d, i) => {
-          const pct = (d.value / max) * 100;
-          const tooltip =
-            d.tooltip ?? (d.label ? `${d.label}: ${d.value}` : `${d.value}`);
-          const isHovered = hovered === i;
-          if (d.placeholder) {
+        {/* Bars sit in an inset layer so their percentage heights always
+            resolve: a "fill" plot that nothing stretches has only a
+            min-height, and `height: 100%` against that collapses to 0. */}
+        <div className={cn("absolute inset-0 flex items-end", gapClassName)}>
+          {data.map((d, i) => {
+            const pct = (d.value / max) * 100;
+            const tooltip =
+              d.tooltip ?? (d.label ? `${d.label}: ${d.value}` : `${d.value}`);
+            const isHovered = hovered === i;
+            if (d.placeholder) {
+              return (
+                <div
+                  key={i}
+                  className="flex-1 self-stretch border-b-2 border-dotted border-black/[0.12] dark:border-white/[0.12]"
+                  aria-hidden
+                />
+              );
+            }
+            // Anchor the tooltip toward the left edge when near the right
+            // border so it doesn't overflow the chart container.
+            const nearRight = i > data.length - Math.max(3, data.length * 0.15);
             return (
               <div
                 key={i}
-                className="flex-1 self-stretch border-b-2 border-dotted border-black/[0.12] dark:border-white/[0.12]"
-                aria-hidden
-              />
-            );
-          }
-          // Anchor the tooltip toward the left edge when near the right
-          // border so it doesn't overflow the chart container.
-          const nearRight = i > data.length - Math.max(3, data.length * 0.15);
-          return (
-            <div
-              key={i}
-              className="group relative flex flex-1 items-end"
-              style={{ height: "100%" }}
-              onMouseEnter={() => setHovered(i)}
-              onFocus={() => setHovered(i)}
-              onBlur={() => setHovered(null)}
-              tabIndex={0}
-              aria-label={tooltip}
-            >
-              <div
-                className={cn(
-                  "w-full origin-bottom rounded-t-sm animate-chart-bar-grow transition-opacity",
-                  isHovered ? "opacity-100" : "group-hover:opacity-80",
-                  hovered !== null && !isHovered && "opacity-50",
-                  d.segments
-                    ? "flex flex-col-reverse gap-px overflow-hidden"
-                    : (d.className ?? barClassName),
-                )}
-                style={{
-                  height: `${Math.max(2, pct)}%`,
-                  animationDelay: `${Math.min(i * 12, 400)}ms`,
-                }}
+                className="group relative flex flex-1 items-end"
+                style={{ height: "100%" }}
+                onMouseEnter={() => setHovered(i)}
+                onFocus={() => setHovered(i)}
+                onBlur={() => setHovered(null)}
+                tabIndex={0}
+                aria-label={tooltip}
               >
-                {d.segments
-                  ?.filter((s) => s.value > 0)
-                  .map((s, j) => (
-                    <div key={j} className={cn("min-h-px", s.className)} style={{ flexGrow: s.value }} />
-                  ))}
-              </div>
-              {isHovered && (
                 <div
                   className={cn(
-                    "pointer-events-none absolute bottom-full z-20 mb-1.5 whitespace-nowrap",
-                    "rounded-md border border-black/[0.08] bg-white/95 px-2 py-1 text-[11px] text-zinc-800 shadow-md backdrop-blur",
-                    "dark:border-white/[0.08] dark:bg-zinc-900/95 dark:text-zinc-100",
-                    nearRight ? "right-0" : "left-1/2 -translate-x-1/2",
+                    "w-full origin-bottom rounded-t-sm animate-chart-bar-grow transition-opacity",
+                    isHovered ? "opacity-100" : "group-hover:opacity-80",
+                    hovered !== null && !isHovered && "opacity-50",
+                    d.segments
+                      ? "flex flex-col-reverse gap-px overflow-hidden"
+                      : (d.className ?? barClassName),
                   )}
+                  style={{
+                    height: `${Math.max(2, pct)}%`,
+                    animationDelay: `${Math.min(i * 12, 400)}ms`,
+                  }}
                 >
-                  {tooltip}
+                  {d.segments
+                    ?.filter((s) => s.value > 0)
+                    .map((s, j) => (
+                      <div key={j} className={cn("min-h-px", s.className)} style={{ flexGrow: s.value }} />
+                    ))}
                 </div>
-              )}
-            </div>
-          );
-        })}
+                {isHovered && (
+                  <div
+                    className={cn(
+                      "pointer-events-none absolute bottom-full z-20 mb-1.5 whitespace-nowrap",
+                      "rounded-md border border-black/[0.08] bg-white/95 px-2 py-1 text-[11px] text-zinc-800 shadow-md backdrop-blur",
+                      "dark:border-white/[0.08] dark:bg-zinc-900/95 dark:text-zinc-100",
+                      nearRight ? "right-0" : "left-1/2 -translate-x-1/2",
+                    )}
+                  >
+                    {tooltip}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
         {referenceLine && referenceLine.value > 0 && (
           <div
             className="pointer-events-none absolute inset-x-0 border-t-[1.5px] border-dashed border-rose-600/55 dark:border-rose-400/55"

@@ -272,8 +272,13 @@ export function SessionReplayView() {
 }
 
 /** Every subagent the session handed work to, in the order it started them. */
+/** A Workflow can start hundreds of agents; list this many until asked. */
+const SUBAGENTS_SHOWN = 20;
+
 function SubagentsCard({ runs }: { runs: SubagentRun[] }) {
   const total = runs.reduce((sum, r) => sum + r.costUsd, 0);
+  const [all, setAll] = useState(false);
+  const shown = all ? runs : runs.slice(0, SUBAGENTS_SHOWN);
   return (
     <Card className="pb-2">
       <CardHeader
@@ -281,7 +286,7 @@ function SubagentsCard({ runs }: { runs: SubagentRun[] }) {
         meta={`${plural(runs.length, "run")}${total > 0 ? ` · ${formatUsd(total)}` : ""}`}
       />
       <ul className="m-0 flex list-none flex-col p-0 px-[18px]">
-        {runs.map((r, i) => {
+        {shown.map((r, i) => {
           const meta = [subagentTypeLabel(r.agentType), shortModel(r.model)].filter(Boolean).join(" · ");
           const when = r.startedTs > 0
             ? `${clockTime(r.startedTs)}, ${shortDuration(Math.max(0, r.endTs - r.startedTs))}`
@@ -311,6 +316,13 @@ function SubagentsCard({ runs }: { runs: SubagentRun[] }) {
           );
         })}
       </ul>
+      {runs.length > SUBAGENTS_SHOWN && (
+        <div className="border-t border-black/[0.05] px-[18px] pt-2 dark:border-white/[0.06]">
+          <Button variant="ghost" onClick={() => setAll((v) => !v)}>
+            {all ? "Show fewer" : `Show all ${runs.length}`}
+          </Button>
+        </div>
+      )}
     </Card>
   );
 }

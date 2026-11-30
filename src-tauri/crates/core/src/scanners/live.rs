@@ -271,7 +271,8 @@ struct SubagentRunScan {
 }
 
 /// What `agent-<id>.meta.json` records about a run. `finished` is absent
-/// (not false) while it runs; `model` is often missing, with the effort
+/// (not false) while it runs, and never written for a Workflow's agents
+/// (see `workflow_agent_finished`); `model` is often missing, with the effort
 /// picker's choice in `pickedEffortModel`.
 #[derive(Default)]
 pub struct SubagentMeta {
@@ -282,12 +283,10 @@ pub struct SubagentMeta {
 }
 
 pub fn read_subagent_meta(transcript: &Path) -> SubagentMeta {
-    let Some(raw) = std::fs::read_to_string(transcript.with_extension("meta.json")).ok() else {
-        return SubagentMeta::default();
-    };
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        return SubagentMeta::default();
-    };
+    let v = std::fs::read_to_string(transcript.with_extension("meta.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .unwrap_or_default();
     let s = |k: &str| {
         v.get(k)
             .and_then(|x| x.as_str())
@@ -298,8 +297,65 @@ pub fn read_subagent_meta(transcript: &Path) -> SubagentMeta {
         agent_type: s("agentType"),
         description: s("description"),
         model: s("model").or_else(|| s("pickedEffortModel")),
-        finished: v.get("finished").and_then(|f| f.as_bool()).unwrap_or(false),
+        finished: v.get("finished").and_then(|f| f.as_bool()).unwrap_or(false)
+            || workflow_agent_finished(transcript),
     }
+}
+
+/// Whether a Workflow agent (`subagents/workflows/<run id>/agent-<id>.jsonl`)
+/// is done. Its `.meta.json` never gets `finished`; the run's `journal.jsonl`
+/// records a `result` line per finished `agentId` instead. The journal can
+/// run to megabytes and every agent asks, so the finished ids are cached per
+/// journal until its mtime or size changes.
+fn workflow_agent_finished(transcript: &Path) -> bool {
+    use std::collections::HashSet;
+    use std::sync::Mutex;
+
+    #[derive(serde::Deserialize)]
+    struct Line {
+        #[serde(rename = "type")]
+        kind: Option<String>,
+        #[serde(rename = "agentId")]
+        agent_id: Option<String>,
+    }
+    type Done = (SystemTime, u64, HashSet<String>);
+    static JOURNALS: Mutex<Option<HashMap<PathBuf, Done>>> = Mutex::new(None);
+
+    let Some(run_dir) = transcript.parent() else {
+        return false;
+    };
+    if run_dir.parent().and_then(|p| p.file_name()) != Some(std::ffi::OsStr::new("workflows")) {
+        return false;
+    }
+    let Some(id) = subagent_id(transcript) else {
+        return false;
+    };
+    let journal = run_dir.join("journal.jsonl");
+    let Ok(md) = std::fs::metadata(&journal) else {
+        return false;
+    };
+    let (mtime, len) = (md.modified().unwrap_or(SystemTime::UNIX_EPOCH), md.len());
+
+    let mut guard = JOURNALS.lock().unwrap_or_else(|e| e.into_inner());
+    let cache = guard.get_or_insert_with(HashMap::new);
+    if let Some((m, l, done)) = cache.get(&journal) {
+        if *m == mtime && *l == len {
+            return done.contains(&id);
+        }
+    }
+    let Ok(file) = File::open(&journal) else {
+        return false;
+    };
+    let done: HashSet<String> = BufReader::new(file)
+        .lines()
+        .map_while(Result::ok)
+        .filter_map(|l| serde_json::from_str::<Line>(&l).ok())
+        .filter(|l| l.kind.as_deref() == Some("result"))
+        .filter_map(|l| l.agent_id)
+        .collect();
+    let finished = done.contains(&id);
+    cache.insert(journal, (mtime, len, done));
+    finished
 }
 
 /// `agent-<id>.jsonl` → `<id>`.
@@ -308,20 +364,18 @@ pub fn subagent_id(transcript: &Path) -> Option<String> {
     Some(stem.strip_prefix("agent-").unwrap_or(stem).to_string())
 }
 
-/// Subagent transcripts in `dir` written to since `cutoff`. Anything older
+/// Subagent transcripts in `dir` (and its `workflows/<run id>/` folders)
+/// written to since `cutoff`. Anything older
 /// is either long finished or abandoned (its session was killed mid-run).
 fn recent_subagent_files(dir: &Path, cutoff: SystemTime) -> Vec<(PathBuf, SystemTime)> {
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    rd.flatten()
-        .filter_map(|e| {
-            let p = e.path();
+    super::sessions::subagent_transcripts(dir)
+        .into_iter()
+        .filter_map(|p| {
             let name = p.file_name()?.to_str()?;
-            if !name.starts_with("agent-") || !name.ends_with(".jsonl") {
+            if !name.starts_with("agent-") {
                 return None;
             }
-            let mtime = e.metadata().ok()?.modified().ok()?;
+            let mtime = std::fs::metadata(&p).ok()?.modified().ok()?;
             (mtime >= cutoff).then_some((p, mtime))
         })
         .collect()
@@ -992,6 +1046,38 @@ mod tests {
         assert!(s.last_tool.is_none());
         assert_eq!(s.subagents.len(), 1);
         assert_eq!(a.feed.len(), 1);
+    }
+
+    /// A Workflow's agents live in `subagents/workflows/<run>/`, count as
+    /// running until the run's journal records their `result`, and the
+    /// journal itself is never taken for a transcript.
+    #[test]
+    fn workflow_agents_run_until_journal_has_their_result() {
+        let root = tempfile::tempdir().unwrap();
+        let proj = root.path().join("-Users-me-app");
+        let run = proj.join("parent").join("subagents").join("workflows").join("wf_1");
+        for id in ["aaa", "bbb"] {
+            write(
+                &run.join(format!("agent-{id}.jsonl")),
+                &[tool_line("parent", "/Users/me/app", "2026-11-18T10:00:05Z", "Read",
+                    serde_json::json!({ "file_path": "/Users/me/app/x.rs" }))],
+            );
+        }
+        let journal = run.join("journal.jsonl");
+        std::fs::write(
+            &journal,
+            [r#"{"type":"launched"}"#, r#"{"type":"started","agentId":"aaa"}"#, r#"{"type":"started","agentId":"bbb"}"#]
+                .join("\n"),
+        )
+        .unwrap();
+        let parent = proj.join("parent.jsonl");
+        assert_eq!(running_subagents(&parent), 2);
+
+        let mut f = std::fs::OpenOptions::new().append(true).open(&journal).unwrap();
+        writeln!(f, "\n{}", r#"{"type":"result","agentId":"aaa","result":{"big":[1,2,3]}}"#).unwrap();
+        drop(f);
+        assert_eq!(running_subagents(&parent), 1);
+        assert_eq!(collect_in(root.path(), 50).sessions[0].subagents.len(), 2);
     }
 
     /// Prints live subagents on this machine.
