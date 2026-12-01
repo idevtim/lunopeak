@@ -173,6 +173,7 @@ export const sessions: Session[] = Array.from({ length: 12 }, (_, i) => {
   const startTs = (NOW - i * 5 * HOUR - 17 * MIN) * 1000;
   const dur = (12 * MIN + (i * 73) % (45 * MIN)) * 1000;
   return {
+    agent: "claude" as const,
     id: `sess-${i + 1}`,
     projectPath: repoPath(repo.name),
     projectName: repo.name,
@@ -1450,6 +1451,9 @@ export const settingsFixture: Settings = {
     codex: true,
     cursor: true,
     cursorWeb: false,
+    copilot: true,
+    grok: true,
+    antigravity: true,
     initialized: true,
   },
   hiddenSidebarItems: [],

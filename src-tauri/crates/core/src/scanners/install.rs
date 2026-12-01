@@ -13,23 +13,20 @@ use std::path::PathBuf;
 /// adapt copy and hide / disable Claude-specific features for users who only
 /// run Codex or Cursor.
 pub fn installed_agents() -> InstalledAgents {
-    let home = dirs::home_dir();
-    let claude = home
-        .as_ref()
-        .map(|h| h.join(".claude").is_dir())
-        .unwrap_or(false);
-    let codex = home
-        .as_ref()
-        .map(|h| h.join(".codex").is_dir())
-        .unwrap_or(false);
-    let cursor = home
-        .as_ref()
-        .map(|h| h.join(".cursor").is_dir())
-        .unwrap_or(false);
+    let Some(home) = dirs::home_dir() else {
+        return InstalledAgents::default();
+    };
+    let dir = |parts: &[&str]| parts.iter().fold(home.clone(), |p, part| p.join(part)).is_dir();
     InstalledAgents {
-        claude_code: claude,
-        codex,
-        cursor,
+        claude_code: dir(&[".claude"]),
+        codex: dir(&[".codex"]),
+        cursor: dir(&[".cursor"]),
+        copilot: dir(&[".copilot"]),
+        grok: dir(&[".grok"]),
+        // The desktop app, the CLI and the IDE each keep their own folder.
+        antigravity: ["antigravity", "antigravity-cli", "antigravity-ide"]
+            .iter()
+            .any(|d| dir(&[".gemini", d])),
     }
 }
 

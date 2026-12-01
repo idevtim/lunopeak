@@ -687,6 +687,7 @@ mod tests {
         }
         Session {
             host: None,
+            agent: "claude".into(),
             id: id.into(),
             project_path: Some(project.into()),
             project_name: None,

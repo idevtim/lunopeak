@@ -1,6 +1,6 @@
+import { agentInfo, type Accent } from "@/lib/agents";
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
-import type { UsageProvider } from "@/types/api";
 
 /**
  * Wraps a section in a div that plays the `lp-tray-item-rise` keyframe with
@@ -62,59 +62,20 @@ export function useNow(ms = 30_000): number {
 
 // ── Palette ──────────────────────────────────────────────────────────
 
-export interface Accent {
-  text: string;
-  chip: string;
-  bar: string;
-}
+export type { Accent } from "@/lib/agents";
 
-export function providerAccent(p: UsageProvider): Accent {
-  if (p === "claude")
-    return {
-      text: "text-amber-600 dark:text-amber-400",
-      chip: "bg-amber-500/15 dark:bg-amber-500/20",
-      bar: "bg-gradient-to-r from-amber-500 to-orange-500",
-    };
-  if (p === "codex")
-    return {
-      text: "text-emerald-600 dark:text-emerald-400",
-      chip: "bg-emerald-500/15 dark:bg-emerald-500/20",
-      bar: "bg-gradient-to-r from-emerald-500 to-teal-500",
-    };
-  return {
-    text: "text-sky-600 dark:text-sky-400",
-    chip: "bg-sky-500/15 dark:bg-sky-500/20",
-    bar: "bg-gradient-to-r from-sky-500 to-blue-500",
-  };
+export function providerAccent(p: string): Accent {
+  return agentInfo(p).accent;
 }
 
 /**
  * Weekly bars share the provider's color family but desaturate so they read
  * as the second beat beside the session bar.
  */
-export function providerAccentSecondary(p: UsageProvider): Accent {
-  if (p === "claude")
-    return {
-      text: "text-orange-500/80",
-      chip: "bg-orange-500/10",
-      bar: "bg-gradient-to-r from-orange-400/80 to-orange-600/80",
-    };
-  if (p === "codex")
-    return {
-      text: "text-teal-500/80",
-      chip: "bg-teal-500/10",
-      bar: "bg-gradient-to-r from-teal-400/80 to-teal-600/80",
-    };
-  return {
-    text: "text-blue-500/80",
-    chip: "bg-blue-500/10",
-    bar: "bg-gradient-to-r from-blue-400/80 to-blue-600/80",
-  };
+export function providerAccentSecondary(p: string): Accent {
+  return agentInfo(p).accentSecondary;
 }
 
 export function providerLabel(p: string): string {
-  if (p === "claude") return "Claude";
-  if (p === "codex") return "Codex";
-  if (p === "cursor") return "Cursor";
-  return p;
+  return agentInfo(p).short;
 }

@@ -82,10 +82,8 @@ pub struct SessionsData {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteSession {
-    /// "claude" | "codex". `Session` itself doesn't say, and the hub's
-    /// Sessions view lists Claude sessions only, as the local one does.
-    #[serde(default = "default_agent")]
-    pub agent: String,
+    /// Carries the `agent` key (`Session::agent`, default "claude"), which
+    /// 2.6 nodes wrote here, outside the session, under the same name.
     #[serde(flatten)]
     pub session: Session,
     /// Days in the node's time zone. Only used when `cost_by_slot` is empty.
@@ -98,12 +96,12 @@ pub struct RemoteSession {
 }
 
 impl RemoteSession {
-    pub fn new(agent: &str, session: Session) -> Self {
+    pub fn new(agent: &str, mut session: Session) -> Self {
+        session.agent = agent.to_string();
         let cost_by_day = session.cost_by_day.clone();
         let cost_by_slot = session.cost_by_slot.clone();
         let cost_by_branch = session.cost_by_branch.clone();
         RemoteSession {
-            agent: agent.to_string(),
             session,
             cost_by_day,
             cost_by_slot,
@@ -124,10 +122,6 @@ impl RemoteSession {
         s.cost_by_branch = self.cost_by_branch;
         s
     }
-}
-
-fn default_agent() -> String {
-    "claude".to_string()
 }
 
 /// This machine's id, created on first use: 32 lowercase hex characters in
@@ -564,6 +558,7 @@ mod tests {
     fn session() -> Session {
         let mut s = Session {
             host: None,
+            agent: "claude".into(),
             id: "s1".into(),
             project_path: None,
             project_name: None,
@@ -604,6 +599,24 @@ mod tests {
         assert_eq!(s.cost_by_day.values().sum::<f64>(), 1.5);
         assert_eq!(s.cost_by_branch["feat"][&60_000], 1.5);
         assert_eq!(s.first_prompt.as_deref(), Some("secret plans"));
+    }
+
+    #[test]
+    fn remote_session_carries_one_agent_key() {
+        let wire = serde_json::to_value(RemoteSession::new("copilot", session())).unwrap();
+        let text = wire.to_string();
+        assert_eq!(text.matches("\"agent\"").count(), 1, "{text}");
+        assert_eq!(wire["agent"], "copilot");
+        let back: RemoteSession = serde_json::from_value(wire).unwrap();
+        assert_eq!(back.into_session().agent, "copilot");
+
+        // A 2.6 node wrote the key outside the session; same place on the wire.
+        let mut old = serde_json::to_value(RemoteSession::new("codex", session())).unwrap();
+        assert_eq!(old["agent"], "codex");
+        // …and older still, no key at all: Claude.
+        old.as_object_mut().unwrap().remove("agent");
+        let back: RemoteSession = serde_json::from_value(old).unwrap();
+        assert_eq!(back.into_session().agent, "claude");
     }
 
     #[test]
@@ -702,6 +715,7 @@ mod tests {
         let proc = |runtime_sec, memory_kb| ActiveProcess {
             host: None,
             pid: 7,
+            agent: Some("claude".into()),
             name: "claude".into(),
             cwd: None,
             runtime_sec,

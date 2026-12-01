@@ -343,6 +343,7 @@ fn parse_session_file(path: &Path, subagents: &[PathBuf]) -> Option<Session> {
 
     Some(Session {
         host: None,
+        agent: crate::agents::Agent::Claude.id().to_string(),
         id: session_id,
         project_name: cwd.as_deref().and_then(|p| {
             Path::new(p)
@@ -1200,8 +1201,11 @@ pub fn stats(sessions: &[Session]) -> SessionStats {
         entry.cost_usd += s.cost_usd;
         entry.tokens += s.usage.input + s.usage.output;
         entry.cache_read_tokens += s.usage.cache_read;
-        entry.cache_read_savings_usd +=
-            crate::pricing::cache_read_savings_usd(&entry.model, s.usage.cache_read);
+        // Anthropic's discounted cache-read rates; other agents bill their own way.
+        if s.agent == crate::agents::Agent::Claude.id() {
+            entry.cache_read_savings_usd +=
+                crate::pricing::cache_read_savings_usd(&entry.model, s.usage.cache_read);
+        }
     }
 
     let mut by_model: Vec<ModelUsage> = by_model.into_values().collect();
@@ -1249,8 +1253,11 @@ pub fn costs(sessions: &[Session]) -> CostBreakdown {
         m.cost_usd += s.cost_usd;
         m.tokens += session_tokens;
         m.cache_read_tokens += s.usage.cache_read;
-        m.cache_read_savings_usd +=
-            crate::pricing::cache_read_savings_usd(&m.model, s.usage.cache_read);
+        // Anthropic's discounted cache-read rates; other agents bill their own way.
+        if s.agent == crate::agents::Agent::Claude.id() {
+            m.cache_read_savings_usd +=
+                crate::pricing::cache_read_savings_usd(&m.model, s.usage.cache_read);
+        }
 
         let repo_key = s
             .project_name
@@ -2000,6 +2007,7 @@ mod tests {
 
         let session = Session {
             host: None,
+            agent: "claude".into(),
             id: "s1".into(),
             project_path: None,
             project_name: None,

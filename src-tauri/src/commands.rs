@@ -10,7 +10,7 @@ use crate::models::{
 use lunopeak_core::feeds::Sources;
 use lunopeak_core::hub::{Hub, MachineCosts, RemoteLive, RemoteNode};
 use crate::process_ext::NoWindow;
-use crate::scanners::codex::Cache as CodexCache;
+use lunopeak_core::feeds::SessionCaches;
 use crate::scanners::sessions::Cache as SessionsCache;
 use crate::{app_menu, scanners, settings, tray};
 use std::collections::hash_map::DefaultHasher;
@@ -289,6 +289,20 @@ fn codex_enabled(app: &AppHandle, cache: &SettingsCache) -> bool {
 /// on settings-load failure for the same reason as `claude_enabled`.
 fn cursor_enabled(app: &AppHandle, cache: &SettingsCache) -> bool {
     cache.load(app).map(|s| s.agents.cursor).unwrap_or(true)
+}
+
+/// Which agents' data sources are on. Every agent when settings can't be
+/// loaded, for the same reason as `claude_enabled`.
+fn sources(app: &AppHandle, cache: &SettingsCache) -> Sources {
+    cache
+        .load(app)
+        .map(|s| Sources::from(&s.agents))
+        .unwrap_or(Sources::ALL)
+}
+
+/// This machine's sessions from every enabled agent.
+fn all_sessions(src: Sources, caches: &SessionCaches) -> Result<Vec<Session>, String> {
+    lunopeak_core::feeds::sessions(src, caches).map_err(|e| format!("{e:#}"))
 }
 
 /// True when the branch name is a normal working branch — i.e. not the
@@ -991,27 +1005,13 @@ pub async fn get_session_stats(
 #[tauri::command]
 pub async fn get_costs(
     app: AppHandle,
-    cache: State<'_, SessionsCache>,
-    codex_cache: State<'_, CodexCache>,
+    caches: State<'_, SessionCaches>,
     settings_cache: State<'_, SettingsCache>,
 ) -> Result<CostBreakdown, String> {
-    let claude_on = claude_enabled(&app, settings_cache.inner());
-    let codex_on = codex_enabled(&app, settings_cache.inner());
-    if !claude_on && !codex_on {
-        return Ok(scanners::sessions::costs(&[]));
-    }
-    let cache = cache.inner().clone();
-    let codex_cache = codex_cache.inner().clone();
+    let src = sources(&app, settings_cache.inner());
+    let caches = caches.inner().clone();
     blocking(move || {
-        let mut sessions = if claude_on {
-            scanners::sessions::scan_all(&cache).map_err(|e| e.to_string())?
-        } else {
-            Vec::new()
-        };
-        if codex_on {
-            let codex = scanners::codex::scan_all(&codex_cache).map_err(|e| e.to_string())?;
-            sessions.extend(codex);
-        }
+        let sessions = all_sessions(src, &caches)?;
         let costs = scanners::sessions::costs(&sessions);
         // Fresh numbers in hand — hand today's total to the terminal status line.
         crate::statusline::write_snapshot(&costs.by_day);
@@ -1023,28 +1023,14 @@ pub async fn get_costs(
 #[tauri::command]
 pub async fn get_repo_cost_detail(
     app: AppHandle,
-    cache: State<'_, SessionsCache>,
-    codex_cache: State<'_, CodexCache>,
+    caches: State<'_, SessionCaches>,
     settings_cache: State<'_, SettingsCache>,
     repo_key: String,
 ) -> Result<RepoCostDetail, String> {
-    let claude_on = claude_enabled(&app, settings_cache.inner());
-    let codex_on = codex_enabled(&app, settings_cache.inner());
-    if !claude_on && !codex_on {
-        return Ok(scanners::sessions::repo_cost_detail(&[], &repo_key));
-    }
-    let cache = cache.inner().clone();
-    let codex_cache = codex_cache.inner().clone();
+    let src = sources(&app, settings_cache.inner());
+    let caches = caches.inner().clone();
     blocking(move || {
-        let mut sessions = if claude_on {
-            scanners::sessions::scan_all(&cache).map_err(|e| e.to_string())?
-        } else {
-            Vec::new()
-        };
-        if codex_on {
-            let codex = scanners::codex::scan_all(&codex_cache).map_err(|e| e.to_string())?;
-            sessions.extend(codex);
-        }
+        let sessions = all_sessions(src, &caches)?;
         Ok(scanners::sessions::repo_cost_detail(&sessions, &repo_key))
     })
     .await
@@ -1079,10 +1065,7 @@ pub async fn get_active_processes(
     app: AppHandle,
     settings_cache: State<'_, SettingsCache>,
 ) -> Result<Vec<ActiveProcess>, String> {
-    let claude_on = claude_enabled(&app, settings_cache.inner());
-    let codex_on = codex_enabled(&app, settings_cache.inner());
-    let cursor_on = cursor_enabled(&app, settings_cache.inner());
-    let src = Sources { claude: claude_on, codex: codex_on, cursor: cursor_on };
+    let src = sources(&app, settings_cache.inner());
     blocking(move || Ok(lunopeak_core::feeds::active_processes(src))).await
 }
 
@@ -1102,10 +1085,7 @@ pub async fn get_live_activity(
     settings_cache: State<'_, SettingsCache>,
     limit: Option<usize>,
 ) -> Result<LiveActivity, String> {
-    let claude_on = claude_enabled(&app, settings_cache.inner());
-    let codex_on = codex_enabled(&app, settings_cache.inner());
-    let cursor_on = cursor_enabled(&app, settings_cache.inner());
-    let src = Sources { claude: claude_on, codex: codex_on, cursor: cursor_on };
+    let src = sources(&app, settings_cache.inner());
     if !src.any() {
         return Ok(LiveActivity {
             feed: Vec::new(),
@@ -1125,10 +1105,7 @@ pub async fn get_live_contexts(
     app: AppHandle,
     settings_cache: State<'_, SettingsCache>,
 ) -> Result<Vec<LiveContext>, String> {
-    let claude_on = claude_enabled(&app, settings_cache.inner());
-    let codex_on = codex_enabled(&app, settings_cache.inner());
-    let cursor_on = cursor_enabled(&app, settings_cache.inner());
-    let src = Sources { claude: claude_on, codex: codex_on, cursor: cursor_on };
+    let src = sources(&app, settings_cache.inner());
     if !src.any() {
         return Ok(Vec::new());
     }
@@ -1417,20 +1394,17 @@ pub async fn unpair_machine(
 pub async fn get_remote_nodes(
     app: AppHandle,
     hub: State<'_, Hub>,
-    cache: State<'_, SessionsCache>,
-    codex_cache: State<'_, CodexCache>,
+    caches: State<'_, SessionCaches>,
     settings_cache: State<'_, SettingsCache>,
 ) -> Result<Vec<RemoteNode>, String> {
     let Some((root, me)) = remote_root(&app, settings_cache.inner()) else {
         return Ok(Vec::new());
     };
-    let claude_on = claude_enabled(&app, settings_cache.inner());
-    let codex_on = codex_enabled(&app, settings_cache.inner());
+    let src = sources(&app, settings_cache.inner());
     let hub = hub.inner().clone();
-    let cache = cache.inner().clone();
-    let codex_cache = codex_cache.inner().clone();
+    let caches = caches.inner().clone();
     blocking(move || {
-        let local = local_sessions(&cache, &codex_cache, claude_on, codex_on)?;
+        let local = all_sessions(src, &caches)?;
         let ids: std::collections::HashSet<String> = local.into_iter().map(|s| s.id).collect();
         // Count what each node actually adds, not what it published: sessions
         // this machine (or an earlier node) already has are dropped.
@@ -1442,24 +1416,6 @@ pub async fn get_remote_nodes(
         Ok(nodes)
     })
     .await
-}
-
-/// This machine's Claude and Codex sessions, each only if that agent is on.
-fn local_sessions(
-    cache: &SessionsCache,
-    codex_cache: &CodexCache,
-    claude_on: bool,
-    codex_on: bool,
-) -> Result<Vec<Session>, String> {
-    let mut local = if claude_on {
-        scanners::sessions::scan_all(cache).map_err(|e| e.to_string())?
-    } else {
-        Vec::new()
-    };
-    if codex_on {
-        local.extend(scanners::codex::scan_all(codex_cache).map_err(|e| e.to_string())?);
-    }
-    Ok(local)
 }
 
 #[tauri::command]
@@ -1499,7 +1455,7 @@ pub async fn get_remote_sessions(
         } else {
             Default::default()
         };
-        Ok(hub.sessions(&root, me.as_deref(), "claude", &local))
+        Ok(hub.sessions(&root, me.as_deref(), Some("claude"), &local))
     })
     .await
 }
@@ -1511,24 +1467,20 @@ pub async fn get_remote_sessions(
 pub async fn get_machine_costs(
     app: AppHandle,
     hub: State<'_, Hub>,
-    cache: State<'_, SessionsCache>,
-    codex_cache: State<'_, CodexCache>,
+    caches: State<'_, SessionCaches>,
     settings_cache: State<'_, SettingsCache>,
 ) -> Result<Option<MachineCosts>, String> {
     let Some((root, me)) = remote_root(&app, settings_cache.inner()) else {
         return Ok(None);
     };
-    let claude_on = claude_enabled(&app, settings_cache.inner());
-    let codex_on = codex_enabled(&app, settings_cache.inner());
+    let src = sources(&app, settings_cache.inner());
     let hub = hub.inner().clone();
-    let cache = cache.inner().clone();
-    let codex_cache = codex_cache.inner().clone();
+    let caches = caches.inner().clone();
     blocking(move || {
-        let local = local_sessions(&cache, &codex_cache, claude_on, codex_on)?;
+        let local = all_sessions(src, &caches)?;
         let ids: std::collections::HashSet<String> = local.iter().map(|s| s.id.clone()).collect();
         // Each node already applied its own machine's agent settings.
-        let mut remote = hub.sessions(&root, me.as_deref(), "claude", &ids);
-        remote.extend(hub.sessions(&root, me.as_deref(), "codex", &ids));
+        let remote = hub.sessions(&root, me.as_deref(), None, &ids);
         Ok(Some(lunopeak_core::hub::machine_costs(&local, &remote)))
     })
     .await
@@ -2036,29 +1988,15 @@ pub async fn get_repo_activity(
 #[tauri::command]
 pub async fn get_tool_stats(
     app: AppHandle,
-    cache: State<'_, SessionsCache>,
-    codex_cache: State<'_, CodexCache>,
+    caches: State<'_, SessionCaches>,
     settings_cache: State<'_, SettingsCache>,
     project: Option<String>,
     days: Option<u32>,
 ) -> Result<ToolStats, String> {
-    let claude_on = claude_enabled(&app, settings_cache.inner());
-    let codex_on = codex_enabled(&app, settings_cache.inner());
-    if !claude_on && !codex_on {
-        return Ok(scanners::sessions::tool_stats(&[]));
-    }
-    let cache = cache.inner().clone();
-    let codex_cache = codex_cache.inner().clone();
+    let src = sources(&app, settings_cache.inner());
+    let caches = caches.inner().clone();
     blocking(move || {
-        let mut sessions = if claude_on {
-            scanners::sessions::scan_all(&cache).map_err(|e| e.to_string())?
-        } else {
-            Vec::new()
-        };
-        if codex_on {
-            let codex = scanners::codex::scan_all(&codex_cache).map_err(|e| e.to_string())?;
-            sessions.extend(codex);
-        }
+        let sessions = all_sessions(src, &caches)?;
         let filtered: Vec<_> = match project.as_deref() {
             Some(name) if !name.is_empty() => sessions
                 .into_iter()
@@ -2357,45 +2295,22 @@ pub async fn get_provider_status(
 #[tauri::command]
 pub async fn get_dashboard_summary(
     app: AppHandle,
-    cache: State<'_, SessionsCache>,
-    codex_cache: State<'_, CodexCache>,
+    caches: State<'_, SessionCaches>,
     settings_cache: State<'_, SettingsCache>,
     repo_cache: State<'_, RepoCache>,
 ) -> Result<DashboardSummary, String> {
-    let cache = cache.inner().clone();
-    let codex_cache = codex_cache.inner().clone();
+    let caches = caches.inner().clone();
     let settings_cache = settings_cache.inner().clone();
     let repo_cache = repo_cache.inner().clone();
     blocking(move || {
         let s = settings_cache.load(&app)?;
         let repos = repo_cache.get_or_scan(&s.scan_dirs)?;
-        let claude_on = s.agents.claude_code;
-        let codex_on = s.agents.codex;
-        let mut sessions = if claude_on {
-            scanners::sessions::scan_all(&cache).map_err(|e| e.to_string())?
-        } else {
-            Vec::new()
-        };
-        if codex_on {
-            let codex = scanners::codex::scan_all(&codex_cache).map_err(|e| e.to_string())?;
-            sessions.extend(codex);
-        }
-        // `processes::scan` returns claude / codex / cursor / cline rows. We
-        // still skip the scan when every gate is off, but otherwise post-filter
-        // by enabled agent so Active Sessions stays consistent with the
-        // user's settings.
-        let cursor_on = s.agents.cursor;
-        let active = if claude_on || codex_on || cursor_on {
-            let mut procs = scanners::processes::scan();
-            procs.retain(|p| {
-                let raw = p.name.to_lowercase();
-                let n = raw.strip_suffix(".exe").unwrap_or(&raw);
-                let is_claude = n == "claude" || n.starts_with("claude ") || n == "cline";
-                let is_codex = n == "codex" || n.starts_with("codex ");
-                let is_cursor = n == "cursor" || n.starts_with("cursor ");
-                (is_claude && claude_on) || (is_codex && codex_on) || (is_cursor && cursor_on)
-            });
-            procs
+        let src = Sources::from(&s.agents);
+        let sessions = all_sessions(src, &caches)?;
+        // Same agent gate as everywhere else, so Active Sessions stays
+        // consistent with the user's settings.
+        let active = if src.any() {
+            lunopeak_core::feeds::active_processes(src)
         } else {
             Vec::new()
         };

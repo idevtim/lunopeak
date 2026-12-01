@@ -2107,6 +2107,9 @@ mod tests {
             codex: false,
             cursor: false,
             cursor_web: true,
+            copilot: false,
+            grok: false,
+            antigravity: false,
             initialized: true,
         };
         let limits = collect(&agents, false);

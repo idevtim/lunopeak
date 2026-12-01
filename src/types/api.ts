@@ -51,6 +51,12 @@ export interface AgentSources {
    * triggers an OS Keychain prompt for Chromium-based browsers on macOS.
    */
   cursorWeb: boolean;
+  /** GitHub Copilot CLI / desktop app / VS Code agent host (`~/.copilot`). */
+  copilot: boolean;
+  /** Grok Build's terminal agent (`~/.grok`). Its desktop app is `cursor`. */
+  grok: boolean;
+  /** Google Antigravity (`~/.gemini/antigravity*`). */
+  antigravity: boolean;
   /**
    * One-shot migration sentinel. The Rust loader flips it to true after
    * force-enabling all known agents on first encounter, so any legacy
@@ -69,6 +75,9 @@ export interface InstalledAgents {
   claudeCode: boolean;
   codex: boolean;
   cursor: boolean;
+  copilot: boolean;
+  grok: boolean;
+  antigravity: boolean;
 }
 
 export type TrayPinnedProvider = "auto" | "claude" | "codex" | "cursor";
@@ -339,6 +348,8 @@ export interface Session {
   /** Machine this row came from; absent for this machine. Set from a
    *  remote node's snapshot, never by the local scanners. */
   host?: string | null;
+  /** Which agent ran it ("claude" for sessions from older nodes). */
+  agent: LiveAgent;
   id: string;
   projectPath: string | null;
   projectName: string | null;
@@ -507,12 +518,15 @@ export interface ActiveProcess {
   host?: string | null;
   pid: number;
   name: string;
+  /** The agent this process belongs to. Absent from older nodes. */
+  agent?: LiveAgent | null;
   cwd: string | null;
   runtimeSec: number;
   memoryKb: number;
 }
 
-export type LiveAgent = "claude" | "codex" | "cursor";
+/** Mirrors `agents::Agent`. `cursor` is also Grok Build's desktop app. */
+export type LiveAgent = "claude" | "codex" | "cursor" | "copilot" | "grok" | "antigravity";
 
 export interface LiveEvent {
   /** Machine this row came from; absent for this machine. Set from a

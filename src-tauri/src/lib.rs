@@ -20,7 +20,6 @@ mod updates;
 pub(crate) use lunopeak_core::{elog, is_menubar_agent, models, process_ext, scanners, statusline};
 
 use commands::{AuditCache, GithubCache, InsightsPrCache, RepoCache, SettingsCache};
-use scanners::codex::Cache as CodexCache;
 use scanners::sessions::Cache as SessionsCache;
 #[cfg(target_os = "macos")]
 use tauri::Emitter;
@@ -123,12 +122,15 @@ pub fn run() {
     #[cfg(not(target_os = "macos"))]
     let builder = builder.plugin(window_state_plugin());
 
+    // One set of parse caches; the Claude one is also managed on its own for
+    // the Claude-only commands (replay, timeline, transcript search).
+    let session_caches = lunopeak_core::feeds::SessionCaches::default();
     builder
         .manage(RepoCache::default())
         .manage(AuditCache::default())
         .manage(SettingsCache::default())
-        .manage(SessionsCache::new())
-        .manage(CodexCache::new())
+        .manage::<SessionsCache>(session_caches.claude.clone())
+        .manage(session_caches)
         .manage(lunopeak_core::hub::Hub::new())
         .manage(direct_link::DirectLinks::default())
         .manage(direct_link::Discovery::default())

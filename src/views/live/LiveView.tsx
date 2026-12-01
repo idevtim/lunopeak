@@ -1,3 +1,4 @@
+import { agentOfProcess } from "@/lib/agents";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity, Bot, Check, Code2, Folder, MessageCircle, Sparkles, Square, X } from "lucide-react";
@@ -148,7 +149,7 @@ export function LiveView() {
   const contextFor = (p: ActiveProcess): LiveContext | undefined => {
     const byPid = contextByPid.get(pidKey(p.host, p.pid));
     if (byPid) return byPid;
-    const agent = agentOfProcess(p.name);
+    const agent = agentOfProcess(p);
     const key = agent ? sessionBucketKey(p.host, p.cwd, agent) : null;
     return key
       ? contextList.find((c) => c.pid == null && sessionBucketKey(c.host, c.cwd, c.agent) === key)
@@ -173,7 +174,7 @@ export function LiveView() {
   }
   for (const p of sorted) {
     if (sessionByPid.has(pidKey(p.host, p.pid))) continue;
-    const agent = agentOfProcess(p.name);
+    const agent = agentOfProcess(p);
     if (!agent) continue;
     const key = sessionBucketKey(p.host, p.cwd, agent);
     if (!key) continue;
@@ -317,7 +318,7 @@ function SessionCard({ proc, samples, session, context, state, now }: SessionCar
   const platform = usePlatform();
   const fmName = fileManagerName(platform);
   const openInEditor = useOpenInEditor();
-  const agent = agentOfProcess(proc.name);
+  const agent = agentOfProcess(proc);
   const title = sessionTitle(proc, context);
   const folder = basename(proc.cwd);
   const model = shortModel(context?.model ?? null);
@@ -716,7 +717,7 @@ function IdleGroup({
         </Button>
       </div>
       {rows.map(({ proc, title, samples }) => {
-        const agent = agentOfProcess(proc.name);
+        const agent = agentOfProcess(proc);
         const quietMin = samples ? Math.round((now - samples.lastChangeTs) / 60000) : null;
         const detail = [
           basename(proc.cwd) !== title ? basename(proc.cwd) : null,
@@ -781,17 +782,6 @@ function sessionBucketKey(
 /// Pids are only unique per machine.
 function pidKey(host: string | null | undefined, pid: number): string {
   return `${host ?? ""}::${pid}`;
-}
-
-/// Map a process's reported name to its agent type. Returns null for agents
-/// we don't have a live-data scanner for (cline) — those rows show the
-/// process card but no per-session activity.
-function agentOfProcess(name: string): LiveAgent | null {
-  const n = name.toLowerCase().replace(/\.exe$/, "");
-  if (n === "claude" || n.startsWith("claude ")) return "claude";
-  if (n === "codex" || n.startsWith("codex ")) return "codex";
-  if (n === "cursor" || n.startsWith("cursor ")) return "cursor";
-  return null;
 }
 
 function processLabel(name: string): string {

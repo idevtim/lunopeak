@@ -1,9 +1,11 @@
-//! The merged, cross-provider feeds behind the Live view: activity, context
-//! fill and running agent processes. The app's IPC commands and the node both
-//! call these, so a provider added to `scanners` shows up in both places.
+//! The merged, cross-provider feeds: activity, context fill and running agent
+//! processes behind the Live view, and the session history behind Costs. The
+//! app's IPC commands and the node both call these, so an agent added here
+//! (and to the exhaustive matches below) shows up in both places.
 
+use crate::agents::Agent;
 use crate::models::{
-    ActiveProcess, AgentSources, LiveActivity, LiveContext, LiveEvent, SessionLiveState,
+    ActiveProcess, AgentSources, LiveActivity, LiveContext, LiveEvent, Session, SessionLiveState,
 };
 use crate::scanners;
 
@@ -13,6 +15,9 @@ pub struct Sources {
     pub claude: bool,
     pub codex: bool,
     pub cursor: bool,
+    pub copilot: bool,
+    pub grok: bool,
+    pub antigravity: bool,
 }
 
 impl Sources {
@@ -20,10 +25,29 @@ impl Sources {
         claude: true,
         codex: true,
         cursor: true,
+        copilot: true,
+        grok: true,
+        antigravity: true,
     };
 
+    pub fn on(self, agent: Agent) -> bool {
+        match agent {
+            Agent::Claude => self.claude,
+            Agent::Codex => self.codex,
+            Agent::Cursor => self.cursor,
+            Agent::Copilot => self.copilot,
+            Agent::Grok => self.grok,
+            Agent::Antigravity => self.antigravity,
+        }
+    }
+
     pub fn any(self) -> bool {
-        self.claude || self.codex || self.cursor
+        Agent::ALL.into_iter().any(|a| self.on(a))
+    }
+
+    /// The enabled agents, in `Agent::ALL` order.
+    pub fn enabled(self) -> impl Iterator<Item = Agent> {
+        Agent::ALL.into_iter().filter(move |a| self.on(*a))
     }
 }
 
@@ -33,6 +57,9 @@ impl From<&AgentSources> for Sources {
             claude: a.claude_code,
             codex: a.codex,
             cursor: a.cursor,
+            copilot: a.copilot,
+            grok: a.grok,
+            antigravity: a.antigravity,
         }
     }
 }
@@ -42,20 +69,15 @@ impl From<&AgentSources> for Sources {
 pub fn live_activity(src: Sources, limit: usize) -> LiveActivity {
     let mut feed: Vec<LiveEvent> = Vec::new();
     let mut sessions: Vec<SessionLiveState> = Vec::new();
-    if src.claude {
-        let mut a = scanners::live::collect(limit);
+    for agent in src.enabled() {
+        let mut a = match agent {
+            Agent::Claude => scanners::live::collect(limit),
+            Agent::Codex => scanners::live_codex::collect(limit),
+            Agent::Cursor => scanners::live_cursor::collect(limit),
+            Agent::Copilot | Agent::Grok | Agent::Antigravity => continue,
+        };
         feed.append(&mut a.feed);
         sessions.append(&mut a.sessions);
-    }
-    if src.codex {
-        let mut b = scanners::live_codex::collect(limit);
-        feed.append(&mut b.feed);
-        sessions.append(&mut b.sessions);
-    }
-    if src.cursor {
-        let mut c = scanners::live_cursor::collect(limit);
-        feed.append(&mut c.feed);
-        sessions.append(&mut c.sessions);
     }
     feed.sort_by_key(|e| std::cmp::Reverse(e.ts));
     feed.truncate(limit);
@@ -66,18 +88,20 @@ pub fn live_activity(src: Sources, limit: usize) -> LiveActivity {
 /// Context-window fill for each running session, busy first, then freshest.
 pub fn live_contexts(src: Sources) -> Vec<LiveContext> {
     let mut out = Vec::new();
-    if src.claude {
-        out.extend(scanners::live::contexts());
-    }
-    // Claude maps pids itself; Codex and Cursor pair against the process
-    // table, so only pay for the full scan when one of them is on.
-    if src.codex || src.cursor {
-        let procs = scanners::processes::scan();
-        if src.codex {
-            out.extend(scanners::live_codex::contexts(&procs));
+    // Claude maps pids itself; the others pair against the process table, so
+    // only pay for the full scan when one of them is on.
+    let mut procs: Option<Vec<ActiveProcess>> = None;
+    for agent in src.enabled() {
+        if agent == Agent::Claude {
+            out.extend(scanners::live::contexts());
+            continue;
         }
-        if src.cursor {
-            out.extend(scanners::live_cursor::contexts(&procs));
+        let procs = procs.get_or_insert_with(scanners::processes::scan);
+        match agent {
+            Agent::Claude => {}
+            Agent::Codex => out.extend(scanners::live_codex::contexts(procs)),
+            Agent::Cursor => out.extend(scanners::live_cursor::contexts(procs)),
+            Agent::Copilot | Agent::Grok | Agent::Antigravity => {}
         }
     }
     out.sort_by(|a, b| {
@@ -91,22 +115,47 @@ pub fn live_contexts(src: Sources) -> Vec<LiveContext> {
 /// Live view doesn't surface a PID for a source that's gated everywhere else.
 pub fn active_processes(src: Sources) -> Vec<ActiveProcess> {
     let mut procs = scanners::processes::scan();
-    // Strip `.exe` so the match works the same on Windows and macOS.
-    procs.retain(|p| {
-        let raw = p.name.to_lowercase();
-        let name = raw.strip_suffix(".exe").unwrap_or(&raw);
-        let is_claude = name == "claude" || name == "cline" || name.starts_with("claude ");
-        let is_codex = name == "codex" || name.starts_with("codex ");
-        let is_cursor = name == "cursor" || name.starts_with("cursor ");
-        if is_claude {
-            src.claude
-        } else if is_codex {
-            src.codex
-        } else if is_cursor {
-            src.cursor
-        } else {
-            true
-        }
-    });
+    procs.retain(|p| process_agent(p).is_none_or(|a| src.on(a)));
     procs
+}
+
+/// The agent a process row belongs to: its `agent` field, or for rows from
+/// nodes older than that field, its name.
+pub fn process_agent(p: &ActiveProcess) -> Option<Agent> {
+    p.agent
+        .as_deref()
+        .and_then(Agent::from_id)
+        .or_else(|| Agent::of_process(&p.name))
+}
+
+/// Parse caches for every agent's session history. Each is an `Arc` inside,
+/// so clones share state.
+#[derive(Clone, Default)]
+pub struct SessionCaches {
+    pub claude: scanners::sessions::Cache,
+    pub codex: scanners::codex::Cache,
+}
+
+/// This machine's sessions from every enabled agent, each stamped with its
+/// `agent`. A failing Claude scan fails the call, as it always has; the
+/// others log and are skipped so one unreadable store can't blank Costs.
+pub fn sessions(src: Sources, caches: &SessionCaches) -> anyhow::Result<Vec<Session>> {
+    let mut out = Vec::new();
+    for agent in src.enabled() {
+        let scanned = match agent {
+            Agent::Claude => {
+                out.extend(scanners::sessions::scan_all(&caches.claude)?);
+                continue;
+            }
+            Agent::Codex => scanners::codex::scan_all(&caches.codex),
+            // No session history: Cursor keeps no token counts on disk.
+            Agent::Cursor => continue,
+            Agent::Copilot | Agent::Grok | Agent::Antigravity => continue,
+        };
+        match scanned {
+            Ok(s) => out.extend(s),
+            Err(e) => crate::elog!(error, "sessions", "{agent} session scan failed: {e:#}"),
+        }
+    }
+    Ok(out)
 }

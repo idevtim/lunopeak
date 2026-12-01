@@ -289,6 +289,9 @@ export const api = {
       claudeCode: true,
       codex: true,
       cursor: true,
+      copilot: true,
+      grok: true,
+      antigravity: true,
     }),
 
   // Phase 2/3 leftovers

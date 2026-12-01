@@ -88,6 +88,7 @@ pub fn scan() -> Vec<ActiveProcess> {
         out.push(ActiveProcess {
             host: None,
             pid: pid.as_u32(),
+            agent: crate::agents::Agent::of_process(&name).map(|a| a.id().to_string()),
             name,
             cwd: final_cwd,
             runtime_sec: proc_.run_time(),

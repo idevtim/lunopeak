@@ -18,7 +18,7 @@ export function ProviderIcon({
   const src =
     key === "claude" || key === "anthropic" ? "/icons/anthropic.png" :
     key === "codex" || key === "openai" ? "/icons/openai.png" :
-    key === "gemini" ? "/icons/gemini.svg" :
+    key === "gemini" || key === "antigravity" || key === "agy" ? "/icons/gemini.svg" :
     key === "xai" || key === "grok" ? "/icons/xai.svg" :
     key === "cursor" ? "/icons/cursor.png" :
     key === "ollama" ? "/icons/ollama.svg" :

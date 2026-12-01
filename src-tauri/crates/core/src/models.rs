@@ -103,6 +103,15 @@ pub struct AgentSources {
     /// SQLite-derived composer context % in the Rate-limits row.
     #[serde(default)]
     pub cursor_web: bool,
+    /// GitHub Copilot CLI / desktop app / VS Code agent host (`~/.copilot`).
+    #[serde(default = "default_true")]
+    pub copilot: bool,
+    /// Grok Build's terminal agent (`~/.grok`). The desktop app is `cursor`.
+    #[serde(default = "default_true")]
+    pub grok: bool,
+    /// Google Antigravity (`~/.gemini/antigravity*`).
+    #[serde(default = "default_true")]
+    pub antigravity: bool,
     /// First-run sentinel. False on fresh installs and on settings files
     /// written by builds that predate a given agent. The loader flips it to
     /// true after force-enabling all known agents — this forward-fixes users
@@ -123,6 +132,9 @@ impl Default for AgentSources {
             codex: true,
             cursor: true,
             cursor_web: false,
+            copilot: true,
+            grok: true,
+            antigravity: true,
             initialized: false,
         }
     }
@@ -139,6 +151,12 @@ pub struct InstalledAgents {
     pub claude_code: bool,
     pub codex: bool,
     pub cursor: bool,
+    #[serde(default)]
+    pub copilot: bool,
+    #[serde(default)]
+    pub grok: bool,
+    #[serde(default)]
+    pub antigravity: bool,
 }
 
 /// Which provider's percent the tray-icon title leads with.
@@ -559,6 +577,10 @@ pub type SlotSpend = std::collections::BTreeMap<i64, f64>;
 /// Length of a [`SlotSpend`] slot.
 pub const SPEND_SLOT_MS: i64 = 15 * 60 * 1000;
 
+fn default_session_agent() -> String {
+    crate::agents::Agent::Claude.id().to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Session {
@@ -567,6 +589,10 @@ pub struct Session {
     /// or read, never by the scanners themselves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
+    /// Which agent ran it, an `agents::Agent` id. A string rather than the
+    /// enum so a hub can still read sessions from a newer node's agents.
+    #[serde(default = "default_session_agent")]
+    pub agent: String,
     pub id: String,
     pub project_path: Option<String>,
     pub project_name: Option<String>,
@@ -975,6 +1001,10 @@ pub struct ActiveProcess {
     pub host: Option<String>,
     pub pid: u32,
     pub name: String,
+    /// The `agents::Agent` id this process belongs to. Absent from older
+    /// nodes, whose rows the UI still maps by `name`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
     pub cwd: Option<String>,
     pub runtime_sec: u64,
     pub memory_kb: u64,
