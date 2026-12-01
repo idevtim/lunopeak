@@ -2043,13 +2043,21 @@ fn cursor_installed() -> bool {
     cursor_install_paths().iter().any(|p| p.exists())
 }
 
+/// Cursor's desktop app was renamed Grok Build on 2026-11-30; the auto-update
+/// renames the bundle but keeps its id, executable and data paths.
+#[cfg(target_os = "macos")]
+const CURSOR_APP_NAMES: [&str; 2] = ["Cursor.app", "Grok Build.app"];
+
 #[cfg(target_os = "macos")]
 fn cursor_install_paths() -> Vec<PathBuf> {
-    let mut paths = vec![PathBuf::from("/Applications/Cursor.app")];
+    let mut roots = vec![PathBuf::from("/Applications")];
     if let Some(home) = dirs::home_dir() {
-        paths.push(home.join("Applications").join("Cursor.app"));
+        roots.push(home.join("Applications"));
     }
-    paths
+    roots
+        .iter()
+        .flat_map(|r| CURSOR_APP_NAMES.iter().map(move |n| r.join(n)))
+        .collect()
 }
 
 #[cfg(target_os = "windows")]

@@ -475,6 +475,9 @@ struct EditorSpec {
     cli: &'static [&'static str],
     /// macOS `.app` bundle name (no `.app` suffix needed for `open -a`).
     mac_app: Option<&'static str>,
+    /// macOS bundle id, opened with `open -b` in preference to `mac_app`, for
+    /// apps that get renamed on disk (Cursor became "Grok Build.app").
+    mac_bundle_id: Option<&'static str>,
 }
 
 #[derive(Copy, Clone)]
@@ -513,6 +516,7 @@ const EDITOR_VSCODE: EditorSpec = EditorSpec {
     platforms: ALL,
     cli: &["code"],
     mac_app: Some("Visual Studio Code"),
+    mac_bundle_id: None,
 };
 const EDITOR_VSCODE_INSIDERS: EditorSpec = EditorSpec {
     id: "vscode-insiders",
@@ -520,20 +524,28 @@ const EDITOR_VSCODE_INSIDERS: EditorSpec = EditorSpec {
     platforms: ALL,
     cli: &["code-insiders"],
     mac_app: Some("Visual Studio Code - Insiders"),
+    mac_bundle_id: None,
 };
+/// Cursor's macOS bundle id, unchanged by the rename to Grok Build.
+const CURSOR_BUNDLE_ID: &str = "com.todesktop.230313mzl4w4u92";
+
 const EDITOR_CURSOR: EditorSpec = EditorSpec {
     id: "cursor",
     label: "Cursor",
     platforms: ALL,
     cli: &["cursor"],
     mac_app: Some("Cursor"),
+    mac_bundle_id: Some(CURSOR_BUNDLE_ID),
 };
 const EDITOR_ANTIGRAVITY: EditorSpec = EditorSpec {
     id: "antigravity",
     label: "Antigravity",
     platforms: ALL,
-    cli: &["antigravity"],
-    mac_app: Some("Antigravity"),
+    // Antigravity 2.0 (2026-05) split the editor out as "Antigravity IDE";
+    // plain "Antigravity.app" is now the agent manager, which has no editor.
+    cli: &["antigravity-ide", "antigravity"],
+    mac_app: Some("Antigravity IDE"),
+    mac_bundle_id: Some("com.google.antigravity-ide"),
 };
 const EDITOR_WINDSURF: EditorSpec = EditorSpec {
     id: "windsurf",
@@ -541,6 +553,7 @@ const EDITOR_WINDSURF: EditorSpec = EditorSpec {
     platforms: ALL,
     cli: &["windsurf"],
     mac_app: Some("Windsurf"),
+    mac_bundle_id: None,
 };
 const EDITOR_ZED: EditorSpec = EditorSpec {
     id: "zed",
@@ -548,6 +561,7 @@ const EDITOR_ZED: EditorSpec = EditorSpec {
     platforms: ALL,
     cli: &["zed"],
     mac_app: Some("Zed"),
+    mac_bundle_id: None,
 };
 const EDITOR_SUBLIME: EditorSpec = EditorSpec {
     id: "sublime",
@@ -555,6 +569,7 @@ const EDITOR_SUBLIME: EditorSpec = EditorSpec {
     platforms: ALL,
     cli: &["subl"],
     mac_app: Some("Sublime Text"),
+    mac_bundle_id: None,
 };
 const EDITOR_XCODE: EditorSpec = EditorSpec {
     id: "xcode",
@@ -562,6 +577,7 @@ const EDITOR_XCODE: EditorSpec = EditorSpec {
     platforms: MAC_ONLY,
     cli: &["xed"],
     mac_app: Some("Xcode"),
+    mac_bundle_id: None,
 };
 
 const EDITORS: &[&EditorSpec] = &[
@@ -613,10 +629,14 @@ fn open_with_editor_spec(path: &str, spec: &EditorSpec) -> Result<(), String> {
         }
     }
     if cfg!(target_os = "macos") {
-        if let Some(app) = spec.mac_app {
+        let target = spec
+            .mac_bundle_id
+            .map(|id| ["-b", id])
+            .or(spec.mac_app.map(|app| ["-a", app]));
+        if let Some(args) = target {
             Command::new("open")
                 .no_window()
-                .args(["-a", app])
+                .args(args)
                 .arg(path)
                 .spawn()
                 .map_err(|e| e.to_string())?;
@@ -702,8 +722,7 @@ pub fn open_in_cursor(path: &str) -> Result<(), String> {
     {
         Command::new("open")
             .no_window()
-            .arg("-a")
-            .arg("Cursor")
+            .args(["-b", CURSOR_BUNDLE_ID])
             .arg(path)
             .spawn()
             .map_err(|e| e.to_string())?;
