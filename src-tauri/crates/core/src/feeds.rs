@@ -134,6 +134,9 @@ pub fn process_agent(p: &ActiveProcess) -> Option<Agent> {
 pub struct SessionCaches {
     pub claude: scanners::sessions::Cache,
     pub codex: scanners::codex::Cache,
+    pub copilot: scanners::copilot::Cache,
+    pub grok: scanners::grok::Cache,
+    pub antigravity: scanners::antigravity::Cache,
 }
 
 /// This machine's sessions from every enabled agent, each stamped with its
@@ -148,9 +151,11 @@ pub fn sessions(src: Sources, caches: &SessionCaches) -> anyhow::Result<Vec<Sess
                 continue;
             }
             Agent::Codex => scanners::codex::scan_all(&caches.codex),
+            Agent::Copilot => scanners::copilot::scan_all(&caches.copilot),
+            Agent::Grok => scanners::grok::scan_all(&caches.grok),
+            Agent::Antigravity => scanners::antigravity::scan_all(&caches.antigravity),
             // No session history: Cursor keeps no token counts on disk.
             Agent::Cursor => continue,
-            Agent::Copilot | Agent::Grok | Agent::Antigravity => continue,
         };
         match scanned {
             Ok(s) => out.extend(s),

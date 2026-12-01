@@ -8,8 +8,9 @@ use std::time::{Duration, SystemTime};
 use sysinfo::{Pid, ProcessRefreshKind, RefreshKind, System};
 
 /// Process names we count as "active AI dev sessions". Compared
-/// case-insensitively against the executable name.
-const TARGET_NAMES: &[&str] = &["claude", "codex", "cursor", "cline"];
+/// case-insensitively against the executable name. Grok Build's runtime is
+/// also caught by path (`is_grok_runtime`), since `grok` is a symlink to it.
+const TARGET_NAMES: &[&str] = &["claude", "codex", "cursor", "cline", "copilot", "grok", "agy"];
 
 /// System path prefixes that indicate the cwd is not a real project — these
 /// are mostly app bundles and OS dirs that helper subprocesses inherit when
@@ -96,6 +97,8 @@ pub fn scan() -> Vec<ActiveProcess> {
         });
     }
     let out = collapse_helpers(out, "cursor");
+    // The TUI and its session daemon are one agent to the user.
+    let out = collapse_helpers(out, "grok");
     let mut out = collapse_helpers(out, "codex");
     out.sort_by_key(|p| std::cmp::Reverse(p.runtime_sec));
     out
@@ -238,6 +241,12 @@ fn match_target(proc_: &sysinfo::Process) -> Option<String> {
         return Some("Cursor".to_string());
     }
 
+    // `~/.grok/bin/grok` (and `agent`) link to `agent-host-<ver>-<os>-<arch>`,
+    // so the kernel may report the runtime's name. Label it as typed.
+    if normalized.starts_with("agent-host") && is_grok_runtime(proc_.exe()) {
+        return Some("grok".to_string());
+    }
+
     let matched = if target_match(&normalized).is_some() {
         Some(proc_name.clone())
     } else if let Some(file) = proc_.exe().and_then(|p| p.file_name()) {
@@ -289,6 +298,14 @@ fn match_target(proc_: &sysinfo::Process) -> Option<String> {
     }
 
     Some(matched)
+}
+
+/// Grok Build's CLI runtime lives in `~/.grok/downloads/` (or `$GROK_HOME`).
+fn is_grok_runtime(exe: Option<&Path>) -> bool {
+    exe.is_some_and(|p| {
+        let s = p.to_string_lossy().to_lowercase();
+        s.contains("/.grok/") || s.contains("\\.grok\\") || s.contains("/agent-host-")
+    })
 }
 
 /// Heuristic for "this codex process is bundled inside the Codex Desktop

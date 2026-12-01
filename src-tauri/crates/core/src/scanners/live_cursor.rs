@@ -23,7 +23,7 @@ use crate::models::{ActiveProcess, LiveActivity, LiveContext, LiveEvent, Session
 use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const RECENT_WINDOW: Duration = Duration::from_secs(10 * 60);
@@ -177,7 +177,7 @@ pub fn contexts(procs: &[ActiveProcess]) -> Vec<LiveContext> {
         .collect()
 }
 
-fn open_readonly(path: &PathBuf) -> rusqlite::Result<Connection> {
+pub(crate) fn open_readonly(path: &Path) -> rusqlite::Result<Connection> {
     // `immutable=1` tells SQLite the file won't change, so it skips locking
     // entirely — important because the live Cursor process holds a write
     // lock on this database. The URI mode is required for the option to
