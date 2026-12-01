@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import { Bot } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /// Brand mark for known agent providers. All marks render via CSS mask so
@@ -23,6 +24,10 @@ export function ProviderIcon({
     key === "cursor" ? "/icons/cursor.png" :
     key === "ollama" ? "/icons/ollama.svg" :
     null;
+  // No Copilot mark is bundled yet; a neutral glyph keeps rows aligned.
+  if (!src && (key === "copilot" || key === "github copilot")) {
+    return <Bot aria-hidden size={size} strokeWidth={1.75} className={cn("shrink-0", className)} />;
+  }
   if (!src) return null;
 
   const style: CSSProperties = {
