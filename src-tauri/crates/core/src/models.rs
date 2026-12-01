@@ -674,6 +674,10 @@ pub struct SessionStats {
 #[serde(rename_all = "camelCase")]
 pub struct ModelUsage {
     pub model: String,
+    /// The agent that ran it: the same model through Copilot and through
+    /// Claude Code is two rows, billed differently.
+    #[serde(default = "default_session_agent")]
+    pub agent: String,
     pub sessions: u32,
     pub cost_usd: f64,
     /// Sum of input + output tokens used for this model.

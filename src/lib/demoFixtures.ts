@@ -231,13 +231,16 @@ export const sessionStats: SessionStats = {
   byModel: [
     // cacheReadSavingsUsd is $0.60 per 1M cached tokens on Fable 5.2 and
     // $0.20 per 1M on Opus 5.5; zero everywhere else.
-    { model: "claude-opus-5",      sessions: 40, costUsd:  46.00, tokens:  9_000_000, cacheReadTokens: 7_400_000, cacheReadSavingsUsd: 0 },
-    { model: "claude-opus-5-5",    sessions: 24, costUsd:  22.00, tokens:  5_200_000, cacheReadTokens: 4_100_000, cacheReadSavingsUsd: 0.82 },
-    { model: "claude-fable-5-2",   sessions: 12, costUsd:  50.48, tokens:  2_900_000, cacheReadTokens: 4_600_000, cacheReadSavingsUsd: 2.76 },
-    { model: "claude-sonnet-5",    sessions: 31, costUsd:  45.80, tokens:  5_800_000, cacheReadTokens: 3_500_000, cacheReadSavingsUsd: 0 },
-    { model: "claude-sonnet-4-6",  sessions: 17, costUsd:  24.40, tokens:  3_100_000, cacheReadTokens: 2_200_000, cacheReadSavingsUsd: 0 },
-    { model: "gpt-5-codex",        sessions: 22, costUsd:  34.50, tokens:  2_700_000, cacheReadTokens: 900_000, cacheReadSavingsUsd: 0 },
-    { model: "claude-haiku-4-5",   sessions:  8, costUsd:   9.70, tokens:    600_000, cacheReadTokens: 100_000, cacheReadSavingsUsd: 0 },
+    { model: "claude-opus-5", agent: "claude",      sessions: 40, costUsd:  46.00, tokens:  9_000_000, cacheReadTokens: 7_400_000, cacheReadSavingsUsd: 0 },
+    { model: "claude-opus-5-5", agent: "claude",    sessions: 24, costUsd:  22.00, tokens:  5_200_000, cacheReadTokens: 4_100_000, cacheReadSavingsUsd: 0.82 },
+    { model: "claude-fable-5-2", agent: "claude",   sessions: 12, costUsd:  50.48, tokens:  2_900_000, cacheReadTokens: 4_600_000, cacheReadSavingsUsd: 2.76 },
+    { model: "claude-sonnet-5", agent: "claude",    sessions: 31, costUsd:  45.80, tokens:  5_800_000, cacheReadTokens: 3_500_000, cacheReadSavingsUsd: 0 },
+    { model: "claude-sonnet-4-6", agent: "claude",  sessions: 17, costUsd:  24.40, tokens:  3_100_000, cacheReadTokens: 2_200_000, cacheReadSavingsUsd: 0 },
+    { model: "gpt-5-codex", agent: "codex",        sessions: 22, costUsd:  34.50, tokens:  2_700_000, cacheReadTokens: 900_000, cacheReadSavingsUsd: 0 },
+    { model: "claude-haiku-4-5", agent: "claude",   sessions:  8, costUsd:   9.70, tokens:    600_000, cacheReadTokens: 100_000, cacheReadSavingsUsd: 0 },
+    { model: "claude-sonnet-5.5", agent: "copilot", sessions: 9, costUsd: 6.20, tokens: 1_400_000, cacheReadTokens: 800_000, cacheReadSavingsUsd: 0 },
+    { model: "grok-4.7", agent: "grok", sessions: 6, costUsd: 3.10, tokens: 1_100_000, cacheReadTokens: 300_000, cacheReadSavingsUsd: 0 },
+    { model: "gemini-4-hydrogen-high", agent: "antigravity", sessions: 5, costUsd: 2.40, tokens: 900_000, cacheReadTokens: 200_000, cacheReadSavingsUsd: 0 },
   ],
 };
 

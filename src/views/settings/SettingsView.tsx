@@ -212,7 +212,10 @@ export function SettingsView() {
         prevAgents.claudeCode !== nextAgents.claudeCode ||
         prevAgents.codex !== nextAgents.codex ||
         prevAgents.cursor !== nextAgents.cursor ||
-        prevAgents.cursorWeb !== nextAgents.cursorWeb;
+        prevAgents.cursorWeb !== nextAgents.cursorWeb ||
+        prevAgents.copilot !== nextAgents.copilot ||
+        prevAgents.grok !== nextAgents.grok ||
+        prevAgents.antigravity !== nextAgents.antigravity;
 
       if (agentsChanged) {
         // Toggling an agent fundamentally changes which data sources feed
@@ -228,6 +231,8 @@ export function SettingsView() {
           queries.costs.queryKey,
           queries.activeProcesses.queryKey,
           queries.liveActivity.queryKey,
+          queries.liveContexts.queryKey,
+          queries.machineCosts.queryKey,
           queries.usageLimits.queryKey,
           ["tool-stats"],
         ];
@@ -613,16 +618,23 @@ function AgentsCategory({ s, update, platform }: { s: Settings; update: Update; 
     );
   }, []);
 
-  // Only offer Cursor as a data source when it's actually installed. Optimistic
-  // while the probe is loading (undefined) — only hidden once we know it's absent.
+  // Only offer the newer agents as data sources when they're actually
+  // installed. Optimistic while the probe is loading (undefined) — only
+  // hidden once we know they're absent.
   const installed = useInstalledAgents();
   const showCursor = installed?.cursor !== false;
+  const shown = (a: "copilot" | "grok" | "antigravity") => installed?.[a] !== false;
   const dir = (name: string) => (home ? `${home.replace(/\/$/, "")}/${name}` : `~/${name}`);
 
   const setAgent = (key: keyof Settings["agents"], v: boolean) =>
     update((cur) => ({ ...cur, agents: { ...cur.agents, [key]: v } }));
 
-  const agent = (key: "claudeCode" | "codex" | "cursor", name: string, provider: string, path: string) => (
+  const agent = (
+    key: "claudeCode" | "codex" | "cursor" | "copilot" | "grok" | "antigravity",
+    name: string,
+    provider: string,
+    path: string,
+  ) => (
     <SettingRow
       label={name}
       hint={<span className="font-mono text-[11.5px]">{path}</span>}
@@ -669,7 +681,7 @@ function AgentsCategory({ s, update, platform }: { s: Settings; update: Update; 
       >
         {agent("claudeCode", "Claude Code", "claude", dir(".claude"))}
         {agent("codex", "Codex", "codex", dir(".codex"))}
-        {showCursor && agent("cursor", "Cursor", "cursor", dir(".cursor"))}
+        {showCursor && agent("cursor", "Cursor (Grok Build app)", "cursor", dir(".cursor"))}
         {showCursor && (
           <SettingRow
             className="pl-12"
@@ -691,6 +703,9 @@ function AgentsCategory({ s, update, platform }: { s: Settings; update: Update; 
             }
           />
         )}
+        {shown("grok") && agent("grok", "Grok Build CLI", "grok", dir(".grok"))}
+        {shown("copilot") && agent("copilot", "GitHub Copilot", "copilot", dir(".copilot"))}
+        {shown("antigravity") && agent("antigravity", "Antigravity", "antigravity", dir(".gemini/antigravity"))}
       </SettingsSection>
 
       <SettingsSection title="Project folders" caption="LunoPeak looks for git repos inside these folders.">

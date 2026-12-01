@@ -371,6 +371,9 @@ export interface Session {
 
 export interface ModelUsage {
   model: string;
+  /** The agent that ran it. The same model via Copilot and via Claude Code
+   *  are separate rows. */
+  agent: LiveAgent;
   sessions: number;
   costUsd: number;
   tokens: number;

@@ -9,13 +9,20 @@ const FAMILIES = ["opus", "sonnet", "haiku", "fable", "mythos"] as const;
 export function modelName(model: string): string {
   const id = model.toLowerCase().replace(/^claude-/, "").replace(/-\d{8}$/, "");
   for (const fam of FAMILIES) {
-    // Both `opus-4-5` and the older `3-5-sonnet` orderings.
-    const after = id.match(new RegExp(`${fam}-(\\d+)(?:-(\\d))?(?!\\d)`));
-    const before = id.match(new RegExp(`(\\d+)(?:-(\\d))?-${fam}`));
+    // `opus-4-5`, Copilot's `opus-4.5` and the older `3-5-sonnet` orderings.
+    const after = id.match(new RegExp(`${fam}-(\\d+)(?:[-.](\\d))?(?!\\d)`));
+    const before = id.match(new RegExp(`(\\d+)(?:[-.](\\d))?-${fam}`));
     const m = after ?? before;
     const name = fam[0].toUpperCase() + fam.slice(1);
     if (m) return m[2] ? `${name} ${m[1]}.${m[2]}` : `${name} ${m[1]}`;
     if (id.includes(fam)) return name;
+  }
+  // gemini-4-hydrogen-high → Gemini 4 Hydrogen (High); grok-4.7 → Grok 4.7
+  const effort = id.match(/-(low|medium|high)$/)?.[1];
+  if (id.startsWith("gemini-") || id.startsWith("grok-")) {
+    const words = (effort ? id.slice(0, -effort.length - 1) : id).split("-");
+    const name = words.map((w) => w[0].toUpperCase() + w.slice(1)).join(" ");
+    return effort ? `${name} (${effort[0].toUpperCase()}${effort.slice(1)})` : name;
   }
   if (id.startsWith("gpt-")) {
     const [, ver, ...rest] = id.split("-");
@@ -35,6 +42,8 @@ export function modelTone(model: string): string {
   if (id.startsWith("gpt") || id.startsWith("o3") || id.startsWith("o4") || id.includes("codex")) {
     return "bg-emerald-500";
   }
+  if (id.startsWith("gemini")) return "bg-fuchsia-500";
+  if (id.startsWith("grok") || id.includes("composer")) return "bg-zinc-500";
   return "bg-zinc-400";
 }
 

@@ -1,3 +1,4 @@
+import { agentInfo } from "@/lib/agents";
 import { MachinePill } from "@/components/ui/MachinePill";
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -572,17 +573,22 @@ function ModelsCard({ byModel }: { byModel: ModelUsage[] }) {
     <Card className="flex flex-col pb-4">
       <CardHeader title="By model" />
       <div className="flex flex-col gap-2 px-[18px]">
-        {top.map((m) => (
-          <MeterRow
-            key={m.model}
-            label={modelName(m.model)}
-            sub={plural(m.sessions, "session")}
-            title={m.model}
-            pct={(m.costUsd / max) * 100}
-            barClassName={modelTone(m.model)}
-            value={formatUsd(m.costUsd)}
-          />
-        ))}
+        {top.map((m) => {
+          // Claude Code and Codex rows read by model; other agents can run
+          // the same models, so they say whose they are.
+          const own = m.agent === "claude" || m.agent === "codex" || !m.agent;
+          return (
+            <MeterRow
+              key={`${m.agent}:${m.model}`}
+              label={own ? modelName(m.model) : `${modelName(m.model)} · ${agentInfo(m.agent).short}`}
+              sub={plural(m.sessions, "session")}
+              title={own ? m.model : `${m.model} via ${agentInfo(m.agent).label}`}
+              pct={(m.costUsd / max) * 100}
+              barClassName={own ? modelTone(m.model) : agentInfo(m.agent).accent.bar}
+              value={formatUsd(m.costUsd)}
+            />
+          );
+        })}
         {rest.length > 0 && (
           <MeterRow
             label={`${rest.length} ${rest.length === 1 ? "other" : "others"}`}
@@ -643,7 +649,8 @@ function SpendLess({
   const items: Suggestion[] = [];
 
   // Opus-heavy spend while a cheaper Claude tier exists.
-  const opus = byModel.filter((m) => /opus/i.test(m.model));
+  // Only Claude Code's: the tip is a Claude Code command.
+  const opus = byModel.filter((m) => (m.agent ?? "claude") === "claude" && /opus/i.test(m.model));
   const opusUsd = sum(opus.map((m) => m.costUsd));
   const opusShare = total > 0 ? opusUsd / total : 0;
   if (opusShare >= 0.6) {

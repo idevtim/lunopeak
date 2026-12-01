@@ -1167,7 +1167,7 @@ pub fn scan_all(cache: &Cache) -> Result<Vec<Session>> {
 /// Aggregate stats for the Sessions view.
 pub fn stats(sessions: &[Session]) -> SessionStats {
     let mut hour_histogram = [0u32; 24];
-    let mut by_model: HashMap<String, ModelUsage> = HashMap::new();
+    let mut by_model: HashMap<(String, String), ModelUsage> = HashMap::new();
     let mut total_messages = 0u64;
     let mut total_cost = 0.0;
     let mut usage = TokenUsage::default();
@@ -1189,8 +1189,9 @@ pub fn stats(sessions: &[Session]) -> SessionStats {
         }
 
         let key = s.model.clone().unwrap_or_else(|| "unknown".into());
-        let entry = by_model.entry(key.clone()).or_insert(ModelUsage {
+        let entry = by_model.entry((s.agent.clone(), key.clone())).or_insert(ModelUsage {
             model: key,
+            agent: s.agent.clone(),
             sessions: 0,
             cost_usd: 0.0,
             tokens: 0,
@@ -1227,7 +1228,7 @@ pub fn stats(sessions: &[Session]) -> SessionStats {
 
 /// Cost breakdown for the Costs view.
 pub fn costs(sessions: &[Session]) -> CostBreakdown {
-    let mut by_model: HashMap<String, ModelUsage> = HashMap::new();
+    let mut by_model: HashMap<(String, String), ModelUsage> = HashMap::new();
     let mut by_repo: HashMap<String, RepoCost> = HashMap::new();
     let mut total = 0.0_f64;
     let mut total_tokens: u64 = 0;
@@ -1241,8 +1242,9 @@ pub fn costs(sessions: &[Session]) -> CostBreakdown {
         total_tokens += session_tokens;
         total_messages += s.message_count as u64;
         let model_key = s.model.clone().unwrap_or_else(|| "unknown".into());
-        let m = by_model.entry(model_key.clone()).or_insert(ModelUsage {
+        let m = by_model.entry((s.agent.clone(), model_key.clone())).or_insert(ModelUsage {
             model: model_key,
+            agent: s.agent.clone(),
             sessions: 0,
             cost_usd: 0.0,
             tokens: 0,
