@@ -1,6 +1,6 @@
 [package]
 name = "lunopeak"
-version = "2.6.2"
+version = "2.6.3"
 description = "Your AI dev environment, at a glance."
 authors = ["iDEVTim"]
 license = "MIT"
@@ -92,6 +92,16 @@ signal-hook = "0.3"
 # glib already pulled in transitively by gtk/gdk (0.18).
 [target.'cfg(target_os = "linux")'.dependencies]
 glib = "0.18"
+# A second launch must hand off to the running instance and exit during
+# `build()`. Without it, `enableGTKAppId` makes GApplication forward the second
+# launch's `activate` over D-Bus, tao turns that into another
+# `StartCause::Init`, Tauri re-runs setup, fails to re-create `main`, and the
+# running app aborts ("Failed to setup app"). Never on macOS: the window process
+# spawns the menu-bar agent from the same binary.
+tauri-plugin-single-instance = "2"
+# `webkit_get_{major,minor}_version` for the DMABUF renderer gate
+# (`linux_graphics.rs`). Already in the tree through wry.
+webkit2gtk-sys = "2"
 
 [profile.release]
 panic = "abort"

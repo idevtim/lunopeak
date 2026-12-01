@@ -225,8 +225,8 @@ APPIMAGE_PATH="${APPIMAGE_FILES[0]:-}"
 # build host. On NVIDIA proprietary the bundled mesa copies shadow the host's
 # NVIDIA libs at runtime and abort with
 #   Could not create GBM EGL display: EGL_SUCCESS. Aborting...
-# before any flags are parsed (so the WEBKIT_DISABLE_DMABUF_RENDERER=1 we set
-# in the .desktop entry never gets a chance to help). The .deb / .rpm bundles
+# before any flags are parsed (so the WEBKIT_DISABLE_DMABUF_RENDERER=1 the app sets
+# at startup on NVIDIA never gets a chance to help). The .deb / .rpm bundles
 # don't ship these libs at all and work fine, so strip them from the AppImage
 # and let it fall through to the host's copies.
 if [ -n "$APPIMAGE_PATH" ]; then

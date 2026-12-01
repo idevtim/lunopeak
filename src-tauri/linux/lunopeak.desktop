@@ -3,7 +3,7 @@ Categories={{categories}}
 {{#if comment}}
 Comment={{comment}}
 {{/if}}
-Exec=env WEBKIT_DISABLE_DMABUF_RENDERER=1 {{exec}} {{exec_arg}}
+Exec={{exec}} {{exec_arg}}
 Icon={{icon}}
 Name={{name}}
 Terminal=false

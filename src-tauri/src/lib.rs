@@ -1,6 +1,8 @@
 mod app_menu;
 mod commands;
 mod direct_link;
+#[cfg(target_os = "linux")]
+mod linux_graphics;
 mod sharing;
 mod logger;
 #[cfg(target_os = "macos")]
@@ -33,6 +35,11 @@ pub fn statusline_cli(args: &[String]) -> i32 {
 }
 
 pub fn run() {
+    // Linux: WebKitGTK's DMABUF renderer, on or off (issue #10). Writes the
+    // environment, so it goes first, before GTK or any thread starts.
+    #[cfg(target_os = "linux")]
+    let webkit_renderer = linux_graphics::configure();
+
     // Linux/Wayland taskbar icon: GTK3 (which webkit2gtk uses) sets the
     // Wayland window app-id from g_get_prgname() — the program name — NOT from
     // the GtkApplication id (so `enableGTKAppId` alone can't fix the icon).
@@ -71,7 +78,22 @@ pub fn run() {
         std::env::args().collect::<Vec<_>>()
     ));
 
-    let builder = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Linux: a second launch (launcher click while hidden in the tray, or a
+    // manual launch beside the autostarted one) must not reach tao. With
+    // `enableGTKAppId` the second process's GApplication forwards `activate`
+    // to this one, tao turns it into another `StartCause::Init`, Tauri re-runs
+    // setup, can't re-create `main`, and the running app aborts. The plugin
+    // finds the running instance during `build()`, hands it the argv over
+    // D-Bus and exits before `run`, so `activate` is never sent. Registered
+    // first so the second instance exits before any other plugin sets up.
+    #[cfg(target_os = "linux")]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+        if !argv.iter().any(|a| a == "--from-autostart") {
+            tray::show_main_window(app);
+        }
+    }));
+    let builder = builder
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_opener::init())
@@ -114,6 +136,8 @@ pub fn run() {
         .manage(InsightsPrCache::default())
         .setup(move |app| {
             logger::init(app.handle());
+            #[cfg(target_os = "linux")]
+            crate::elog!(info, "app", "{webkit_renderer}");
             settings::ensure_config_dir(app.handle())?;
             // Status lines installed before the owl lack a refresh interval.
             std::thread::spawn(statusline::ensure_refresh);
