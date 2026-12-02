@@ -20,7 +20,7 @@ export function ProviderIcon({
     key === "codex" || key === "openai" ? "/icons/openai.png" :
     key === "gemini" ? "/icons/gemini.svg" :
     key === "antigravity" || key === "agy" ? "/icons/antigravity.svg" :
-    key === "copilot" || key === "github copilot" ? "/icons/copilot.svg" :
+    key === "copilot" || key === "github copilot" || key === "github" ? "/icons/github.svg" :
     // xAI's X is for its API (Assistant settings). The Grok Build app and
     // CLI share Grok Build's cube, which is Cursor's old mark.
     key === "xai" ? "/icons/xai.svg" :

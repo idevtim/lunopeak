@@ -162,7 +162,40 @@ fn demo_usage_limits() -> UsageLimits {
                 notice: None,
                 model_limits: Vec::new(),
             },
+            // Grok Build, Copilot and Antigravity: one labelled window each,
+            // matching the frontend's demo fixtures.
+            demo_single("cursor", "pro", "Your plan", 64.0, now + 9 * 24 * 60 * 60, 30 * 24 * 60 * 60),
+            demo_single("copilot", "pro", "This month", 31.0, now + 29 * 24 * 60 * 60, 30 * 24 * 60 * 60),
+            demo_single("antigravity", "pro", "This week · Gemini Models", 38.0, now + 5 * 24 * 60 * 60, week),
         ],
+    }
+}
+
+/// A demo provider with one labelled window and an empty second slot.
+fn demo_single(provider: &str, plan: &str, label: &str, pct: f64, resets_at: i64, secs: u32) -> ProviderUsage {
+    let empty = UsageWindow {
+        used_percent: None,
+        tokens: 0,
+        cost_usd: 0.0,
+        message_count: 0,
+        resets_at: None,
+        window_seconds: 7 * 24 * 60 * 60,
+        unlimited: false,
+        label: None,
+    };
+    ProviderUsage {
+        provider: provider.into(),
+        plan: Some(plan.into()),
+        five_hour: UsageWindow {
+            used_percent: Some(pct),
+            resets_at: Some(resets_at),
+            window_seconds: secs,
+            label: Some(label.into()),
+            ..empty.clone()
+        },
+        weekly: empty,
+        notice: None,
+        model_limits: Vec::new(),
     }
 }
 

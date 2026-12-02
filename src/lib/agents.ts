@@ -47,9 +47,11 @@ export const AGENTS: Record<LiveAgent, AgentInfo> = {
     label: "Codex",
     short: "Codex",
     icon: "codex",
+    // The Codex app's black and white knot. Its meters stay green, so they
+    // don't read as Grok Build's black ones beside them.
     accent: {
-      text: "text-emerald-600 dark:text-emerald-400",
-      chip: "bg-emerald-500/15 dark:bg-emerald-500/20",
+      text: "text-zinc-950 dark:text-white",
+      chip: "bg-zinc-900/10 dark:bg-white/15",
       bar: "bg-gradient-to-r from-emerald-500 to-teal-500",
     },
     accentSecondary: {
@@ -81,7 +83,7 @@ export const AGENTS: Record<LiveAgent, AgentInfo> = {
     label: "GitHub Copilot",
     short: "Copilot",
     icon: "copilot",
-    // GitHub's Copilot purple.
+    // GitHub's Octocat, in Copilot purple.
     accent: {
       text: "text-purple-600 dark:text-purple-400",
       chip: "bg-purple-500/15 dark:bg-purple-500/20",

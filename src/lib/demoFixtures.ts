@@ -148,9 +148,16 @@ const MODELS = [
   "claude-fable-5-2",
   "claude-sonnet-5",
   "claude-sonnet-4-6",
-  "gpt-5-codex",
   "claude-haiku-4-5",
 ];
+
+/** The model each non-Claude agent's demo sessions ran. */
+const AGENT_MODELS = {
+  codex: "gpt-5.6-luna",
+  copilot: "claude-sonnet-5.5",
+  grok: "grok-4.7",
+  antigravity: "gemini-4-hydrogen-high",
+} as const;
 
 const SESSION_PROMPTS = [
   "Refactor the cost breakdown view to share its header with the dashboard.",
@@ -172,14 +179,15 @@ export const sessions: Session[] = Array.from({ length: 12 }, (_, i) => {
   // Session timestamps are epoch ms, like the real scanner's.
   const startTs = (NOW - i * 5 * HOUR - 17 * MIN) * 1000;
   const dur = (12 * MIN + (i * 73) % (45 * MIN)) * 1000;
+  // A mix of agents, so browser mode shows every icon and filter.
+  const agent = (["claude", "claude", "codex", "claude", "copilot", "grok", "claude", "antigravity"] as const)[i % 8];
   return {
-    // A mix of agents, so browser mode shows every icon and filter.
-    agent: (["claude", "claude", "codex", "claude", "copilot", "grok", "claude", "antigravity"] as const)[i % 8],
+    agent,
     id: `sess-${i + 1}`,
     projectPath: repoPath(repo.name),
     projectName: repo.name,
     branch: repo.branch,
-    model: MODELS[i % MODELS.length],
+    model: agent === "claude" ? MODELS[i % MODELS.length] : AGENT_MODELS[agent],
     startTs,
     endTs: startTs + dur,
     messageCount: 14 + (i * 7) % 60,
@@ -511,7 +519,9 @@ export function repoCostDetail(repoKey: string) {
 
 // ---- Live -------------------------------------------------------------
 
-const LIVE_TOOLS: { tool: string; summary: string; agent: "claude" | "codex" | "cursor" }[] = [
+type DemoLiveAgent = "claude" | "codex" | "cursor" | "copilot" | "grok" | "antigravity";
+
+const LIVE_TOOLS: { tool: string; summary: string; agent: DemoLiveAgent }[] = [
   { tool: "Read",   summary: "src/views/costs/CostsView.tsx",            agent: "claude" },
   { tool: "Edit",   summary: "src/lib/tauri.ts:42",                      agent: "claude" },
   { tool: "Bash",   summary: "npm run typecheck",                        agent: "claude" },
@@ -522,18 +532,30 @@ const LIVE_TOOLS: { tool: string; summary: string; agent: "claude" | "codex" | "
   { tool: "Edit",   summary: "content/intro.md:14",                      agent: "cursor" },
   { tool: "Read",   summary: "content/quickstart.md",                    agent: "cursor" },
   { tool: "Edit",   summary: "src/components/Hero.tsx:88",               agent: "cursor" },
+  { tool: "Bash",   summary: "./gradlew test",                           agent: "copilot" },
+  { tool: "Edit",   summary: "app/src/main/java/Sync.kt:120",            agent: "copilot" },
+  { tool: "Grep",   summary: "parseArgs",                                agent: "grok" },
+  { tool: "Edit",   summary: "src/cli/flags.rs:58",                      agent: "grok" },
+  { tool: "Read",   summary: "tokens/color.json",                        agent: "antigravity" },
+  { tool: "Edit",   summary: "src/components/Button.tsx:31",             agent: "antigravity" },
 ];
 
-const LIVE_AGENT_SESSIONS: Record<"claude" | "codex" | "cursor", string> = {
+const LIVE_AGENT_SESSIONS: Record<DemoLiveAgent, string> = {
   claude: "sess-live-1",
   codex:  "sess-live-2",
   cursor: "sess-live-3",
+  copilot: "sess-live-4",
+  grok: "sess-live-5",
+  antigravity: "sess-live-6",
 };
 
-const LIVE_AGENT_CWD: Record<"claude" | "codex" | "cursor", string> = {
+const LIVE_AGENT_CWD: Record<DemoLiveAgent, string> = {
   claude: repoPath("northstar-web"),
   codex:  repoPath("atlas-api"),
   cursor: repoPath("compass-docs"),
+  copilot: repoPath("harbor-mobile"),
+  grok: repoPath("lighthouse-cli"),
+  antigravity: repoPath("signal-design-system"),
 };
 
 /** Two subagents under the Claude session: one still exploring, one done. */
@@ -632,6 +654,42 @@ export const liveActivity: LiveActivity = {
       agent: "cursor",
       subagents: [],
     },
+    {
+      sessionId: "sess-live-4",
+      cwd: repoPath("harbor-mobile"),
+      lastTs: (NOW - 76) * 1000,
+      lastTool: "Bash",
+      lastSummary: "./gradlew test",
+      todos: [
+        { content: "Find the offline sync crash", status: "completed"   },
+        { content: "Retry failed uploads",        status: "in_progress" },
+      ],
+      agent: "copilot",
+      subagents: [],
+    },
+    {
+      sessionId: "sess-live-5",
+      cwd: repoPath("lighthouse-cli"),
+      lastTs: (NOW - 100) * 1000,
+      lastTool: "Grep",
+      lastSummary: "parseArgs",
+      todos: [],
+      agent: "grok",
+      subagents: [],
+    },
+    {
+      sessionId: "sess-live-6",
+      cwd: repoPath("signal-design-system"),
+      lastTs: (NOW - 124) * 1000,
+      lastTool: "Read",
+      lastSummary: "tokens/color.json",
+      todos: [
+        { content: "Move buttons to the new tokens", status: "in_progress" },
+        { content: "Check dark mode contrast",       status: "pending"     },
+      ],
+      agent: "antigravity",
+      subagents: [],
+    },
   ],
 };
 
@@ -658,6 +716,30 @@ export const activeProcesses: ActiveProcess[] = [
     cwd: repoPath("compass-docs"),
     runtimeSec: 11 * MIN + 47,
     memoryKb: 392_000,
+  },
+  {
+    pid: 42_310,
+    name: "copilot",
+    agent: "copilot",
+    cwd: repoPath("harbor-mobile"),
+    runtimeSec: 26 * MIN + 5,
+    memoryKb: 268_000,
+  },
+  {
+    pid: 42_377,
+    name: "grok",
+    agent: "grok",
+    cwd: repoPath("lighthouse-cli"),
+    runtimeSec: 7 * MIN + 41,
+    memoryKb: 221_000,
+  },
+  {
+    pid: 42_455,
+    name: "agy",
+    agent: "antigravity",
+    cwd: repoPath("signal-design-system"),
+    runtimeSec: 14 * MIN + 9,
+    memoryKb: 254_000,
   },
 ];
 
@@ -702,6 +784,48 @@ export const liveContexts: LiveContext[] = [
     usedPercent: 23,
     status: null,
     lastTs: (NOW - 22) * 1000,
+    subagentsRunning: 0,
+  },
+  {
+    agent: "copilot",
+    sessionId: "sess-live-4",
+    pid: 42_310,
+    name: "Retry failed offline uploads",
+    cwd: repoPath("harbor-mobile"),
+    model: "claude-sonnet-5.5",
+    usedTokens: 61_200,
+    windowTokens: 936_000,
+    usedPercent: 6.54,
+    status: "busy",
+    lastTs: (NOW - 76) * 1000,
+    subagentsRunning: 0,
+  },
+  {
+    agent: "grok",
+    sessionId: "sess-live-5",
+    pid: 42_377,
+    name: "Add a --json flag",
+    cwd: repoPath("lighthouse-cli"),
+    model: "grok-4.7",
+    usedTokens: 133_100,
+    windowTokens: 256_000,
+    usedPercent: 52,
+    status: "idle",
+    lastTs: (NOW - 100) * 1000,
+    subagentsRunning: 0,
+  },
+  {
+    agent: "antigravity",
+    sessionId: "sess-live-6",
+    pid: 42_455,
+    name: "Button token migration",
+    cwd: repoPath("signal-design-system"),
+    model: "gemini-4-hydrogen-high",
+    usedTokens: 188_700,
+    windowTokens: 1_048_576,
+    usedPercent: 18,
+    status: "busy",
+    lastTs: (NOW - 124) * 1000,
     subagentsRunning: 0,
   },
 ];
