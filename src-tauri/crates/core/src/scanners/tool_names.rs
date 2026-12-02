@@ -6,20 +6,24 @@
 //! dropped when shared: the safe default.
 
 pub fn canonical(name: &str) -> String {
-    let mapped = match name {
-        // Copilot CLI / Grok Build / Antigravity (Codeium heritage)
-        "bash" | "shell" | "powershell" | "run_in_terminal" | "run_command" | "run_terminal_cmd" => "Bash",
-        "view" | "read" | "read_file" | "view_file" | "view_file_outline" | "view_code_item" => "Read",
-        "edit" | "str_replace" | "str_replace_editor" | "apply_patch" | "search_replace"
-        | "replace_file_content" | "multi_replace_file_content" | "edit_file" => "Edit",
-        "create" | "write" | "write_file" | "write_to_file" => "Write",
-        "grep" | "rg" | "grep_search" | "codebase_search" => "Grep",
-        "glob" | "find" | "list_dir" | "find_by_name" | "file_search" => "Glob",
-        "web_fetch" | "fetch" | "read_url_content" => "WebFetch",
-        "web_search" | "search_web" => "WebSearch",
-        "task" | "invoke_subagent" => "Task",
+    // Case and separators vary by agent: Grok Build writes `Shell` and
+    // `StrReplace`, Copilot `str_replace`, Antigravity `run_command`.
+    let key: String = name.chars().filter(|c| *c != '_' && *c != '-').collect::<String>().to_ascii_lowercase();
+    let mapped = match key.as_str() {
+        "bash" | "shell" | "powershell" | "runinterminal" | "runcommand" | "runterminalcmd" => "Bash",
+        "view" | "read" | "readfile" | "viewfile" | "viewfileoutline" | "viewcodeitem" => "Read",
+        "edit" | "strreplace" | "strreplaceeditor" | "applypatch" | "searchreplace" | "replacefilecontent"
+        | "multireplacefilecontent" | "editfile" => "Edit",
+        "create" | "write" | "writefile" | "writetofile" => "Write",
+        "grep" | "rg" | "grepsearch" | "codebasesearch" => "Grep",
+        "glob" | "find" | "listdir" | "findbyname" | "filesearch" => "Glob",
+        "webfetch" | "fetch" | "readurlcontent" => "WebFetch",
+        "websearch" | "searchweb" => "WebSearch",
+        "task" | "invokesubagent" => "Task",
         "skill" => "Skill",
-        other => return other.to_string(),
+        // Plan / to-do updates (Antigravity's `update_steps`).
+        "todowrite" | "updatesteps" | "updatetodo" | "writetodos" => "TodoWrite",
+        _ => return name.to_string(),
     };
     mapped.to_string()
 }
@@ -28,13 +32,13 @@ pub fn canonical(name: &str) -> String {
 /// calls them: the path, command, pattern or URL. Empty when none of those.
 pub fn summarize(tool: &str, args: &serde_json::Value) -> String {
     let get = |keys: &[&str]| keys.iter().find_map(|k| args.get(*k).and_then(|v| v.as_str())).unwrap_or("");
-    let path = || get(&["file_path", "path", "filePath", "TargetFile", "AbsolutePath", "target_file", "file"]);
+    let path = || get(&["file_path", "path", "filePath", "Path", "TargetFile", "AbsolutePath", "target_file", "file"]);
     let text = match tool {
         "Read" | "Edit" | "Write" | "NotebookEdit" => path().to_string(),
         "Bash" => get(&["command", "CommandLine", "cmd", "Command"]).to_string(),
         "Glob" | "Grep" => {
-            let pattern = get(&["pattern", "Pattern", "query", "Query", "regex"]);
-            let dir = get(&["path", "SearchPath", "SearchDirectory", "directory", "DirectoryPath"]);
+            let pattern = get(&["pattern", "Pattern", "glob_pattern", "query", "Query", "regex"]);
+            let dir = get(&["path", "SearchPath", "SearchDirectory", "target_directory", "directory", "DirectoryPath"]);
             match (pattern.is_empty(), dir.is_empty()) {
                 (false, false) => format!("{pattern} in {dir}"),
                 (false, true) => pattern.to_string(),
@@ -118,6 +122,9 @@ mod tests {
         assert_eq!(summarize("Read", &v(r#"{"TargetFile":"/w/a.ts"}"#)), "/w/a.ts");
         assert_eq!(summarize("Grep", &v(r#"{"Query":"todo","SearchPath":"/w"}"#)), "todo in /w");
         assert_eq!(summarize("github/issue_read", &v(r#"{"issue":"12"}"#)), "12");
+        // From real sessions, 2026-12-02: Antigravity's read_file, Grok's Glob.
+        assert_eq!(summarize("Read", &v(r#"{"Path":"/w/package.json"}"#)), "/w/package.json");
+        assert_eq!(summarize("Glob", &v(r#"{"glob_pattern":"**/*.js","target_directory":"/w"}"#)), "**/*.js in /w");
     }
 
     #[test]
@@ -136,5 +143,11 @@ mod tests {
         assert_eq!(canonical("replace_file_content"), "Edit");
         assert_eq!(canonical("read_url_content"), "WebFetch");
         assert_eq!(canonical("github/issue_read"), "github/issue_read");
+        // Grok Build's names, from a real session.
+        assert_eq!(canonical("Shell"), "Bash");
+        assert_eq!(canonical("StrReplace"), "Edit");
+        assert_eq!(canonical("Glob"), "Glob");
+        assert_eq!(canonical("update_steps"), "TodoWrite");
+        assert_eq!(canonical("mcp__github__list_prs"), "mcp__github__list_prs");
     }
 }

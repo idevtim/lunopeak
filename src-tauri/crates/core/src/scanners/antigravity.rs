@@ -352,6 +352,18 @@ pub fn detail(id: &str) -> Option<crate::models::SessionDetail> {
     Some(super::tool_names::detail(session, read_events(&logs)))
 }
 
+/// A tool step's output without the `Created At:` / `Completed At:` lines
+/// Antigravity puts in front of it.
+fn result_body(content: &str) -> String {
+    content
+        .lines()
+        .skip_while(|l| l.starts_with("Created At:") || l.starts_with("Completed At:"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_string()
+}
+
 pub fn read_events(logs: &Path) -> Vec<crate::models::SessionEvent> {
     use super::tool_names::{canonical, clip, summarize};
     use crate::models::SessionEvent;
@@ -391,7 +403,7 @@ pub fn read_events(logs: &Path) -> Vec<crate::models::SessionEvent> {
             _ if !content.is_empty() => {
                 let status = step.get("status").and_then(Value::as_str).unwrap_or("");
                 out.push(SessionEvent {
-                    tool_result: Some(clip(&content, 2000)),
+                    tool_result: Some(clip(&result_body(&content), 2000)),
                     is_error: matches!(status, "ERROR" | "FAILED" | "CANCELED"),
                     ..empty("tool_result")
                 });
@@ -414,6 +426,14 @@ pub fn tool_args(call: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tool_results_drop_their_timestamp_header() {
+        // A real `run_command` result, 2026-12-02.
+        let raw = "Created At: 2026-12-02T07:38:59-05:00\nCompleted At: 2026-12-02T07:38:59-05:00\nCreated At: 2026-12-02T07:38:59-05:00\nCompleted At: 2026-12-02T07:38:59-05:00\nCommand exited with code 0.\n\nCommand output:\nok";
+        assert_eq!(result_body(raw), "Command exited with code 0.\n\nCommand output:\nok");
+        assert_eq!(result_body("OK"), "OK");
+    }
 
     /// From a real `agy` conversation (CLI 1.5.21).
     const STEPS: &str = concat!(

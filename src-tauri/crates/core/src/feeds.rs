@@ -247,11 +247,15 @@ mod tests {
     #[ignore]
     fn detail_live() {
         let src = super::Sources::ALL;
-        for id in ["a56755bc-d14f-4cd1-8927-f5e1af6d54b7", "9aeffe68-7be1-41a7-abd9-a2ac9143f5c3", "61f151db-723d-45ff-b929-c091e9b53cf5"] {
+        // `LUNOPEAK_DETAIL_IDS=id1,id2` replays those sessions instead.
+        let ids = std::env::var("LUNOPEAK_DETAIL_IDS").unwrap_or_else(|_| {
+            "a56755bc-d14f-4cd1-8927-f5e1af6d54b7,9aeffe68-7be1-41a7-abd9-a2ac9143f5c3,61f151db-723d-45ff-b929-c091e9b53cf5".into()
+        });
+        for id in ids.split(',') {
             let d = super::session_detail(src, id).expect(id);
             println!("{id} {:?} ${:.4} events:", d.project_name, d.cost_usd);
             for e in &d.events {
-                println!("  {} {} {:?} {:?}", e.ts, e.kind, e.text.as_deref().map(|t| &t[..t.len().min(50)]), e.tool_summary);
+                println!("  {} {} {:?} {:?} {:?} {:?}{}", e.ts, e.kind, e.tool_name, e.text.as_deref().map(|t| t.chars().take(50).collect::<String>()), e.tool_summary, e.tool_result.as_deref().map(|t| t.chars().take(60).collect::<String>()), if e.is_error { " ERROR" } else { "" });
             }
         }
         println!("search hello: {:?}", super::search_transcripts(src, "hello").iter().take(6).collect::<Vec<_>>());
