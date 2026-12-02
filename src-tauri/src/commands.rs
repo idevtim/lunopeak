@@ -11,7 +11,6 @@ use lunopeak_core::feeds::Sources;
 use lunopeak_core::hub::{Hub, MachineCosts, RemoteLive, RemoteNode};
 use crate::process_ext::NoWindow;
 use lunopeak_core::feeds::SessionCaches;
-use crate::scanners::sessions::Cache as SessionsCache;
 use crate::{app_menu, scanners, settings, tray};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -268,31 +267,21 @@ where
         .map_err(|e| format!("background task panicked: {e}"))?
 }
 
-/// Whether the Claude Code data source is enabled in settings. Defaults to
-/// true when settings can't be loaded so we never silently hide data due to
-/// a config read error.
-fn claude_enabled(app: &AppHandle, cache: &SettingsCache) -> bool {
-    cache
-        .load(app)
-        .map(|s| s.agents.claude_code)
-        .unwrap_or(true)
-}
-
 /// Whether the Codex data source is enabled in settings. Defaults to true
 /// when settings can't be loaded so a transient config-read error doesn't
-/// silently hide data — matches `claude_enabled` and `AgentSources::default`.
+/// silently hide data — matches `AgentSources::default`.
 fn codex_enabled(app: &AppHandle, cache: &SettingsCache) -> bool {
     cache.load(app).map(|s| s.agents.codex).unwrap_or(true)
 }
 
 /// Whether the Cursor data source is enabled in settings. Defaults to true
-/// on settings-load failure for the same reason as `claude_enabled`.
+/// on settings-load failure for the same reason as `codex_enabled`.
 fn cursor_enabled(app: &AppHandle, cache: &SettingsCache) -> bool {
     cache.load(app).map(|s| s.agents.cursor).unwrap_or(true)
 }
 
 /// Which agents' data sources are on. Every agent when settings can't be
-/// loaded, for the same reason as `claude_enabled`.
+/// loaded, for the same reason as `codex_enabled`.
 fn sources(app: &AppHandle, cache: &SettingsCache) -> Sources {
     cache
         .load(app)
@@ -535,21 +524,18 @@ pub fn get_repos(cache: State<'_, RepoCache>) -> Result<Vec<Repo>, String> {
 #[tauri::command]
 pub async fn get_repos_overview(
     app: AppHandle,
-    sessions: State<'_, SessionsCache>,
+    caches: State<'_, SessionCaches>,
     settings_cache: State<'_, SettingsCache>,
     repo_cache: State<'_, RepoCache>,
 ) -> Result<ReposOverview, String> {
-    let sessions_cache = sessions.inner().clone();
+    let src = sources(&app, settings_cache.inner());
+    let caches = caches.inner().clone();
     let settings_cache = settings_cache.inner().clone();
     let repo_cache = repo_cache.inner().clone();
     blocking(move || {
         let s = settings_cache.load(&app)?;
         let repos = repo_cache.get_or_scan(&s.scan_dirs)?;
-        let sessions = if claude_enabled(&app, &settings_cache) {
-            scanners::sessions::scan_all(&sessions_cache).unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+        let sessions = lunopeak_core::feeds::sessions(src, &caches).unwrap_or_default();
         let by_repo_path: Vec<(String, String)> = repos
             .iter()
             .map(|r| (r.name.clone(), r.path.clone()))
@@ -647,12 +633,13 @@ pub async fn get_repos_overview(
 #[tauri::command]
 pub async fn get_repo_detail(
     app: AppHandle,
-    sessions: State<'_, SessionsCache>,
+    caches: State<'_, SessionCaches>,
     settings_cache: State<'_, SettingsCache>,
     repo_cache: State<'_, RepoCache>,
     path: String,
 ) -> Result<Option<RepoDetail>, String> {
-    let sessions_cache = sessions.inner().clone();
+    let src = sources(&app, settings_cache.inner());
+    let caches = caches.inner().clone();
     let settings_cache = settings_cache.inner().clone();
     let repo_cache = repo_cache.inner().clone();
     blocking(move || {
@@ -666,11 +653,7 @@ pub async fn get_repo_detail(
             .iter()
             .map(|r| (r.name.clone(), r.path.clone()))
             .collect();
-        let sessions = if claude_enabled(&app, &settings_cache) {
-            scanners::sessions::scan_all(&sessions_cache).unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+        let sessions = lunopeak_core::feeds::sessions(src, &caches).unwrap_or_default();
         let activities = scanners::git_log::repo_activity(&sessions, &by_repo_path);
         let activity30d = activities
             .into_iter()
@@ -1741,6 +1724,12 @@ fn friendly_process_name(raw: &str) -> String {
         ("lm-studio", "LM Studio"),
         ("claude", "Claude"),
         ("codex", "Codex"),
+        ("copilot", "Copilot"),
+        ("agent-host", "Grok Build"),
+        ("grok", "Grok Build"),
+        ("agy", "Antigravity"),
+        ("language_server", "Antigravity"),
+        ("antigravity", "Antigravity"),
         ("aider", "Aider"),
         ("windsurf", "Windsurf"),
         ("zed", "Zed"),
@@ -1812,6 +1801,11 @@ const AGENT_TERMINAL_HINTS: &[&str] = &[
     "continue",
     "sweep",
     "copilot",
+    "grok",
+    "agent-host",
+    "agy",
+    "antigravity",
+    "language_server",
     // Editor + helper processes that host AI integrations
     "code helper",
     "code-insiders",
@@ -2160,21 +2154,17 @@ pub async fn get_pull_requests(
 pub async fn get_repo_insights(
     app: AppHandle,
     days: u32,
-    sessions: State<'_, SessionsCache>,
+    caches: State<'_, SessionCaches>,
     settings_cache: State<'_, SettingsCache>,
     repo_cache: State<'_, RepoCache>,
 ) -> Result<RepoInsights, String> {
-    let claude_on = claude_enabled(&app, settings_cache.inner());
-    let sessions_cache = sessions.inner().clone();
+    let src = sources(&app, settings_cache.inner());
+    let caches = caches.inner().clone();
     let settings_cache = settings_cache.inner().clone();
     let repo_cache = repo_cache.inner().clone();
     blocking(move || {
         let repos = repo_index(&app, &settings_cache, &repo_cache)?;
-        let sessions = if claude_on {
-            scanners::sessions::scan_all(&sessions_cache).unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+        let sessions = lunopeak_core::feeds::sessions(src, &caches).unwrap_or_default();
         Ok(scanners::insights::collect(&repos, days, &sessions))
     })
     .await
@@ -2186,14 +2176,14 @@ pub async fn get_pr_insights(
     app: AppHandle,
     days: u32,
     force: Option<bool>,
-    sessions: State<'_, SessionsCache>,
+    caches: State<'_, SessionCaches>,
     settings_cache: State<'_, SettingsCache>,
     repo_cache: State<'_, RepoCache>,
     github_cache: State<'_, GithubCache>,
     pr_cache: State<'_, InsightsPrCache>,
 ) -> Result<PrInsights, String> {
-    let claude_on = claude_enabled(&app, settings_cache.inner());
-    let sessions_cache = sessions.inner().clone();
+    let src = sources(&app, settings_cache.inner());
+    let caches = caches.inner().clone();
     let settings_cache = settings_cache.inner().clone();
     let repo_cache = repo_cache.inner().clone();
     let github_cache = github_cache.inner().clone();
@@ -2222,10 +2212,8 @@ pub async fn get_pr_insights(
         };
         // Costs come from local sessions, so they're joined on every call
         // rather than frozen into the 5-minute gh cache.
-        if claude_on {
-            let sessions = scanners::sessions::scan_all(&sessions_cache).unwrap_or_default();
-            scanners::insights::attach_pr_costs(&mut result, &sessions);
-        }
+        let sessions = lunopeak_core::feeds::sessions(src, &caches).unwrap_or_default();
+        scanners::insights::attach_pr_costs(&mut result, &sessions);
         Ok(result)
     })
     .await

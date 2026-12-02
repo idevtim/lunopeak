@@ -97,7 +97,7 @@ export type StepKind = "you" | "reply" | "read" | "edit" | "run" | "other";
 
 export const STEP_META: Record<StepKind, { label: string; swatch: string }> = {
   you: { label: "You", swatch: "bg-zinc-400" },
-  reply: { label: "Claude replied", swatch: "bg-amber-500" },
+  reply: { label: "Agent replied", swatch: "bg-amber-500" },
   read: { label: "Read or searched", swatch: "bg-sky-500" },
   edit: { label: "Edited a file", swatch: "bg-violet-500" },
   run: { label: "Ran a command", swatch: "bg-emerald-500" },

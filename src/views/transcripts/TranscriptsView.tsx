@@ -1,3 +1,4 @@
+import { agentInfo } from "@/lib/agents";
 import { AgentIcon } from "@/components/ui/AgentIcon";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
@@ -325,7 +326,7 @@ function Reader({
           </span>
           <span className="truncate text-xs text-zinc-500 dark:text-zinc-400">
             {[
-              "Claude",
+              agentInfo(session.agent ?? "claude").short,
               meta.model,
               meta.repo,
               plural(session.messageCount, "message"),
@@ -385,8 +386,9 @@ function Reader({
                 </div>
               ) : (
                 <div key={i} className="flex flex-col gap-1.5">
-                  <span className="text-[11.5px] font-semibold text-amber-700 dark:text-amber-400">
-                    Claude{b.ts > 0 && ` · ${clockTime(b.ts)}`}
+                  <span className={cn("text-[11.5px] font-semibold", agentInfo(session.agent ?? "claude").accent.text)}>
+                    {agentInfo(session.agent ?? "claude").short}
+                    {b.ts > 0 && ` · ${clockTime(b.ts)}`}
                   </span>
                   {b.parts.map((p, j) =>
                     p.kind === "text" ? (

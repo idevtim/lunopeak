@@ -77,7 +77,7 @@ export function DiffsView() {
         <PageHeader title="Diffs" />
         <ErrorState
           title="Couldn’t read your session logs"
-          body="LunoPeak couldn’t open your Claude Code session logs. They may have moved, or LunoPeak needs Full Disk Access."
+          body="LunoPeak couldn’t open your agents’ session logs. They may have moved, or LunoPeak needs Full Disk Access."
           onRetry={() => void sessions.refetch()}
           error={sessions.error}
         />
