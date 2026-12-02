@@ -27,6 +27,7 @@
 //! and put back.
 
 use crate::models::{
+    CliStatusline,
     ClaudeStatusline, CodexStatusline, StatuslinePrefs, StatuslineResetHint, StatuslineSegmentId,
     StatuslineSeparator, StatuslineSpan, StatuslineTone, TerminalIntegrations,
 };
@@ -381,7 +382,8 @@ pub fn render_spans(
             StatuslineSegmentId::SessionCost => {
                 if let Some(c) = input
                     .get("cost")
-                    .and_then(|c| c.get("total_cost_usd"))
+                    // Claude and Grok say total_cost_usd; Antigravity total_usd.
+                    .and_then(|c| c.get("total_cost_usd").or_else(|| c.get("total_usd")))
                     .and_then(Value::as_f64)
                 {
                     pieces.push(piece(prefs, move |l| l.plain(usd(c))));
@@ -1156,12 +1158,154 @@ fn codex_status() -> CodexStatusline {
     }
 }
 
+// ── Grok Build CLI and Antigravity (agy) ───────────────────────────────
+//
+// Both read a status-line command and send it a Claude-style payload
+// (`model`, `context_window`, `cost`). Neither is chained: when one of their
+// status lines is already set, LunoPeak reports it and leaves it alone.
+
+fn grok_config_file() -> Option<PathBuf> {
+    crate::scanners::grok::home().map(|h| h.join("config.toml"))
+}
+
+fn agy_settings_file() -> Option<PathBuf> {
+    dirs::home_dir().map(|h| h.join(".gemini").join("antigravity-cli").join("settings.json"))
+}
+
+fn grok_command(doc: &toml_edit::DocumentMut) -> Option<String> {
+    doc.get("ui")?
+        .get("status_line")?
+        .get("command")?
+        .as_str()
+        .map(str::to_string)
+}
+
+fn install_grok_at(path: &Path, exe: &str) -> Result<()> {
+    let raw = std::fs::read_to_string(path).unwrap_or_default();
+    let mut doc: toml_edit::DocumentMut = raw.parse().context("~/.grok/config.toml isn't valid TOML")?;
+    if let Some(other) = grok_command(&doc).filter(|c| !is_ours(c)) {
+        bail!("Grok Build already runs a status line ({other}). Remove it from ~/.grok/config.toml first.");
+    }
+    let ui = doc.entry("ui").or_insert(toml_edit::table());
+    let ui = ui.as_table_mut().ok_or_else(|| anyhow!("[ui] in ~/.grok/config.toml isn't a table"))?;
+    let mut line = toml_edit::Table::new();
+    line["type"] = toml_edit::value("command");
+    line["command"] = toml_edit::value(command_for(exe, false));
+    // Once a second, so the owl animates.
+    line["refresh_interval"] = toml_edit::value(1);
+    ui.insert("status_line", toml_edit::Item::Table(line));
+    std::fs::write(path, doc.to_string())?;
+    Ok(())
+}
+
+fn uninstall_grok_at(path: &Path) -> Result<()> {
+    let Ok(raw) = std::fs::read_to_string(path) else { return Ok(()) };
+    let mut doc: toml_edit::DocumentMut = raw.parse().context("~/.grok/config.toml isn't valid TOML")?;
+    if !grok_command(&doc).as_deref().is_some_and(is_ours) {
+        return Ok(());
+    }
+    if let Some(ui) = doc.get_mut("ui").and_then(|u| u.as_table_mut()) {
+        ui.remove("status_line");
+        if ui.is_empty() {
+            doc.remove("ui");
+        }
+    }
+    std::fs::write(path, doc.to_string())?;
+    Ok(())
+}
+
+fn agy_command(settings: &Value) -> Option<String> {
+    settings.get("statusLine")?.get("command")?.as_str().map(str::to_string)
+}
+
+fn install_agy_at(path: &Path, exe: &str) -> Result<()> {
+    let mut settings: Value = match std::fs::read_to_string(path) {
+        Ok(raw) => serde_json::from_str(&raw).context("Antigravity's settings.json isn't valid JSON")?,
+        Err(_) => serde_json::json!({}),
+    };
+    if let Some(other) = agy_command(&settings).filter(|c| !is_ours(c)) {
+        bail!("Antigravity already runs a status line ({other}). Turn it off with /statusline delete first.");
+    }
+    let obj = settings.as_object_mut().ok_or_else(|| anyhow!("Antigravity's settings.json isn't an object"))?;
+    obj.insert(
+        "statusLine".into(),
+        serde_json::json!({ "type": "command", "command": command_for(exe, false), "enabled": true }),
+    );
+    std::fs::write(path, serde_json::to_string_pretty(&settings)?)?;
+    Ok(())
+}
+
+fn uninstall_agy_at(path: &Path) -> Result<()> {
+    let Ok(raw) = std::fs::read_to_string(path) else { return Ok(()) };
+    let mut settings: Value = serde_json::from_str(&raw).context("Antigravity's settings.json isn't valid JSON")?;
+    if !agy_command(&settings).as_deref().is_some_and(is_ours) {
+        return Ok(());
+    }
+    if let Some(obj) = settings.as_object_mut() {
+        obj.remove("statusLine");
+    }
+    std::fs::write(path, serde_json::to_string_pretty(&settings)?)?;
+    Ok(())
+}
+
+fn cli_status(path: Option<PathBuf>, command: impl Fn(&Path) -> Option<String>) -> CliStatusline {
+    let available = path.as_ref().and_then(|p| p.parent()).is_some_and(Path::is_dir);
+    let cmd = path.as_deref().and_then(&command);
+    let installed = cmd.as_deref().is_some_and(is_ours);
+    CliStatusline {
+        available,
+        installed,
+        other_command: cmd.filter(|c| !is_ours(c)),
+        blocked_reason: our_exe().err().map(|e| e.to_string()),
+        config_path: path.map(|p| p.display().to_string()).unwrap_or_default(),
+    }
+}
+
+fn grok_status() -> CliStatusline {
+    cli_status(grok_config_file(), |p| {
+        let doc: toml_edit::DocumentMut = std::fs::read_to_string(p).ok()?.parse().ok()?;
+        grok_command(&doc)
+    })
+}
+
+fn agy_status() -> CliStatusline {
+    cli_status(agy_settings_file(), |p| {
+        agy_command(&serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()?)
+    })
+}
+
+pub fn set_grok(enabled: bool) -> Result<()> {
+    let path = grok_config_file().ok_or_else(|| anyhow!("no home directory"))?;
+    if enabled {
+        if !path.parent().is_some_and(Path::is_dir) {
+            bail!("Grok Build's CLI isn't set up on this machine (no ~/.grok folder).");
+        }
+        install_grok_at(&path, &our_exe()?)
+    } else {
+        uninstall_grok_at(&path)
+    }
+}
+
+pub fn set_antigravity(enabled: bool) -> Result<()> {
+    let path = agy_settings_file().ok_or_else(|| anyhow!("no home directory"))?;
+    if enabled {
+        if !path.parent().is_some_and(Path::is_dir) {
+            bail!("Antigravity's CLI isn't set up on this machine (no ~/.gemini/antigravity-cli folder).");
+        }
+        install_agy_at(&path, &our_exe()?)
+    } else {
+        uninstall_agy_at(&path)
+    }
+}
+
 // ── Public API for commands ────────────────────────────────────────────
 
 pub fn status() -> TerminalIntegrations {
     TerminalIntegrations {
         claude: claude_status(),
         codex: codex_status(),
+        grok: grok_status(),
+        antigravity: agy_status(),
     }
 }
 
@@ -1243,6 +1387,54 @@ pub fn preview(prefs: &StatuslinePrefs) -> Vec<StatuslineSpan> {
         "cost": { "total_cost_usd": 1.2 }
     });
     render_spans(&sample, &extras, &prefs.clone().normalized())
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::*;
+
+    #[test]
+    fn grok_install_round_trips_and_keeps_other_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[cli]\nchannel = \"unified\"\n").unwrap();
+        install_grok_at(&path, "/Apps/LunoPeak.app/Contents/MacOS/LunoPeak").unwrap();
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(raw.contains("channel = \"unified\""), "{raw}");
+        assert!(raw.contains("[ui.status_line]"), "{raw}");
+        assert!(is_ours(&grok_command(&raw.parse().unwrap()).unwrap()));
+        uninstall_grok_at(&path).unwrap();
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(!raw.contains("status_line") && raw.contains("channel"), "{raw}");
+    }
+
+    #[test]
+    fn leaves_someone_elses_status_line_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[ui.status_line]\ntype = \"command\"\ncommand = \"~/my.sh\"\n").unwrap();
+        assert!(install_grok_at(&path, "/x/LunoPeak").is_err());
+        uninstall_grok_at(&path).unwrap();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("my.sh"));
+
+        let agy = dir.path().join("settings.json");
+        std::fs::write(&agy, r#"{"trustedWorkspaces":["/w"],"statusLine":{"command":"~/mine.sh"}}"#).unwrap();
+        assert!(install_agy_at(&agy, "/x/LunoPeak").is_err());
+    }
+
+    #[test]
+    fn agy_install_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, r#"{"trustedWorkspaces":["/w"]}"#).unwrap();
+        install_agy_at(&path, "/Apps/LunoPeak.app/Contents/MacOS/LunoPeak").unwrap();
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(is_ours(&agy_command(&v).unwrap()));
+        assert_eq!(v["trustedWorkspaces"][0], "/w");
+        uninstall_agy_at(&path).unwrap();
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(v.get("statusLine").is_none() && v["trustedWorkspaces"][0] == "/w");
+    }
 }
 
 #[cfg(test)]

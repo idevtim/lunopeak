@@ -10,13 +10,7 @@ import { Bone } from "@/components/ui/PageStates";
 import { cn } from "@/lib/utils";
 import { toast } from "@/stores/toastStore";
 import { OWL_FLAP, defaultStatuslinePrefs } from "@/lib/statusline";
-import type {
-  Settings,
-  StatuslinePrefs,
-  StatuslineSegmentId,
-  StatuslineTone,
-  TerminalIntegrations,
-} from "@/types/api";
+import type { CliStatusline, Settings, StatuslinePrefs, StatuslineSegmentId, StatuslineTone, TerminalIntegrations } from "@/types/api";
 import { OptionSet, SettingBlock, SettingRow, SettingsSection } from "./primitives";
 
 /**
@@ -146,6 +140,30 @@ export function TerminalCards({
       <SegmentsSection prefs={prefs} onChange={setPrefs} />
       <StyleSection prefs={prefs} onChange={setPrefs} />
 
+      <SettingsSection
+        title="Grok Build and Antigravity status lines"
+        caption="The same line, driven by what each CLI sends. Your layout above applies to all of them."
+      >
+        <CliStatuslineRow
+          agent="grok"
+          name="Grok Build CLI"
+          status={status.data.grok}
+          where={<Code>[ui.status_line]</Code>}
+          restart="Takes effect the next time you start grok."
+          set={api.setGrokStatusline}
+          onSuccess={onSuccess}
+        />
+        <CliStatuslineRow
+          agent="antigravity"
+          name="Antigravity CLI"
+          status={status.data.antigravity}
+          where={<Code>statusLine</Code>}
+          restart="Takes effect the next time you start agy."
+          set={api.setAntigravityStatusline}
+          onSuccess={onSuccess}
+        />
+      </SettingsSection>
+
       <SettingsSection title="Codex status line">
         <SettingRow
           label="Show context and limits in Codex"
@@ -179,6 +197,69 @@ export function TerminalCards({
         />
       </SettingsSection>
     </>
+  );
+}
+
+/** On/off for a CLI whose status line runs one command (Grok Build, agy). */
+function CliStatuslineRow({
+  agent,
+  name,
+  status,
+  where,
+  restart,
+  set,
+  onSuccess,
+}: {
+  agent: string;
+  name: string;
+  status: CliStatusline;
+  where: React.ReactNode;
+  restart: string;
+  set: (enabled: boolean) => Promise<TerminalIntegrations>;
+  onSuccess: (next: TerminalIntegrations) => void;
+}) {
+  const mutation = useMutation({
+    mutationFn: set,
+    onSuccess: (next, enabled) => {
+      onSuccess(next);
+      toast.success(enabled ? `${name} status line on` : `${name} status line off`, enabled ? restart : undefined);
+    },
+    onError: (e) => toast.error(`Couldn't update ${name}`, String(e)),
+  });
+  return (
+    <SettingRow
+      label={`Show in ${name}`}
+      hint={
+        <>
+          Sets {where} in <Code>{status.configPath}</Code> and leaves the rest alone. {restart}
+        </>
+      }
+      keywords={`terminal status line ${name}`}
+      leading={<ProviderIcon provider={agent} size={16} className="shrink-0 text-zinc-500 dark:text-zinc-400" />}
+      control={
+        <Switch
+          checked={status.installed}
+          disabled={
+            !status.available ||
+            (!status.installed && (!!status.blockedReason || !!status.otherCommand)) ||
+            mutation.isPending
+          }
+          onChange={(v) => mutation.mutate(v)}
+          ariaLabel={`Show in ${name}`}
+        />
+      }
+      below={
+        !status.available ? (
+          <Note>{name} isn’t set up on this computer.</Note>
+        ) : status.otherCommand ? (
+          <Note>
+            {name} already runs <Code>{status.otherCommand}</Code>. Remove it to use LunoPeak’s.
+          </Note>
+        ) : status.blockedReason && !status.installed ? (
+          <Note warn>{status.blockedReason}</Note>
+        ) : null
+      }
+    />
   );
 }
 

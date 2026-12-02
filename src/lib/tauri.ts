@@ -226,6 +226,16 @@ export const api = {
       ...demo.terminalIntegrations,
       claude: { ...demo.terminalIntegrations.claude, installed: enabled },
     }),
+  setGrokStatusline: (enabled: boolean) =>
+    call<TerminalIntegrations>("set_grok_statusline", { enabled }, {
+      ...demo.terminalIntegrations,
+      grok: { ...demo.terminalIntegrations.grok, installed: enabled },
+    }),
+  setAntigravityStatusline: (enabled: boolean) =>
+    call<TerminalIntegrations>("set_antigravity_statusline", { enabled }, {
+      ...demo.terminalIntegrations,
+      antigravity: { ...demo.terminalIntegrations.antigravity, installed: enabled },
+    }),
   setCodexStatusline: (enabled: boolean) =>
     call<TerminalIntegrations>("set_codex_statusline", { enabled }, {
       ...demo.terminalIntegrations,

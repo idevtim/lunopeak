@@ -336,6 +336,8 @@ pub fn run() {
             commands::preview_statusline,
             commands::set_claude_statusline,
             commands::set_codex_statusline,
+            commands::set_grok_statusline,
+            commands::set_antigravity_statusline,
             commands::get_claude_md,
             commands::get_skills,
             commands::read_skill_body,

@@ -722,6 +722,20 @@ export const terminalIntegrations: TerminalIntegrations = {
     currentItems: [],
     configPath: "~/.codex/config.toml",
   },
+  grok: {
+    available: true,
+    installed: false,
+    otherCommand: null,
+    blockedReason: null,
+    configPath: "/Users/timothy/.grok/config.toml",
+  },
+  antigravity: {
+    available: true,
+    installed: false,
+    otherCommand: null,
+    blockedReason: null,
+    configPath: "/Users/timothy/.gemini/antigravity-cli/settings.json",
+  },
 };
 
 /**

@@ -1492,6 +1492,24 @@ pub async fn set_codex_statusline(enabled: bool) -> Result<TerminalIntegrations,
     .await
 }
 
+#[tauri::command]
+pub async fn set_grok_statusline(enabled: bool) -> Result<TerminalIntegrations, String> {
+    blocking(move || {
+        crate::statusline::set_grok(enabled).map_err(|e| format!("{e:#}"))?;
+        Ok(crate::statusline::status())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn set_antigravity_statusline(enabled: bool) -> Result<TerminalIntegrations, String> {
+    blocking(move || {
+        crate::statusline::set_antigravity(enabled).map_err(|e| format!("{e:#}"))?;
+        Ok(crate::statusline::status())
+    })
+    .await
+}
+
 // ── Config inventory ───────────────────────────────────────────────────
 
 #[tauri::command]

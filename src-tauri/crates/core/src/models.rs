@@ -974,6 +974,25 @@ pub struct LiveContext {
 pub struct TerminalIntegrations {
     pub claude: ClaudeStatusline,
     pub codex: CodexStatusline,
+    /// Grok Build CLI (`[ui.status_line]` in ~/.grok/config.toml).
+    pub grok: CliStatusline,
+    /// Antigravity's `agy` (`statusLine` in its settings.json).
+    pub antigravity: CliStatusline,
+}
+
+/// A CLI whose status line runs one command LunoPeak can point at itself.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CliStatusline {
+    /// The CLI's config folder exists.
+    pub available: bool,
+    /// Its status line runs LunoPeak.
+    pub installed: bool,
+    /// Someone else's status line command, which LunoPeak won't replace.
+    pub other_command: Option<String>,
+    /// Why this copy of the app can't be installed (e.g. run from a DMG).
+    pub blocked_reason: Option<String>,
+    pub config_path: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

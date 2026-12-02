@@ -645,9 +645,23 @@ export interface CodexStatusline {
   configPath: string;
 }
 
+/** A CLI whose status line runs one command LunoPeak can point at itself. */
+export interface CliStatusline {
+  available: boolean;
+  installed: boolean;
+  /** Someone else's status line, which LunoPeak won't replace. */
+  otherCommand: string | null;
+  blockedReason: string | null;
+  configPath: string;
+}
+
 export interface TerminalIntegrations {
   claude: ClaudeStatusline;
   codex: CodexStatusline;
+  /** Grok Build CLI (`[ui.status_line]` in ~/.grok/config.toml). */
+  grok: CliStatusline;
+  /** Antigravity's `agy` (`statusLine` in its settings.json). */
+  antigravity: CliStatusline;
 }
 
 export interface DashboardSummary {
