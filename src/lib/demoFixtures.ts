@@ -1453,13 +1453,15 @@ export const usageLimits: UsageLimits = {
       // `UsageLimitsCard` relabels the bar "Active context" + hides weekly.
       provider: "cursor",
       plan: "pro",
+      // Grok Build's plan pool, as `grok usage` reports it.
       fiveHour: {
         usedPercent: 64,
         tokens: 0,
         costUsd: 0.0,
         messageCount: 12,
-        resetsAt: null,
-        windowSeconds: 0,
+        resetsAt: Math.floor(Date.now() / 1000) + 9 * 86_400,
+        windowSeconds: 30 * 86_400,
+        label: "Your plan",
       },
       weekly: {
         usedPercent: null,

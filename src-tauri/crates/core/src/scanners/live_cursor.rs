@@ -202,19 +202,59 @@ struct ComposerRow {
     archived: bool,
 }
 
-fn read_composer_headers(conn: &Connection) -> Option<Vec<ComposerRow>> {
-    let raw: String = conn
+/// Every chat header, as Cursor's JSON objects. Older builds keep them in
+/// `ItemTable["composer.composerHeaders"].allComposers`; Grok Build (early
+/// December 2026) moved them into a `composerHeaders` table, one JSON
+/// `value` per row with `lastUpdatedAt` / `recency` / `isArchived` also as
+/// columns. Either is read; the columns fill fields the JSON leaves out.
+pub fn composer_header_values(conn: &Connection) -> Option<Vec<Value>> {
+    let legacy = conn
         .query_row(
             "SELECT value FROM ItemTable WHERE key = 'composer.composerHeaders'",
             [],
-            |row| row.get(0),
+            |row| row.get::<_, String>(0),
         )
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .and_then(|v| v.get("allComposers")?.as_array().cloned());
+    if legacy.is_some() {
+        return legacy;
+    }
+    let mut stmt = conn
+        .prepare("SELECT value, lastUpdatedAt, recency, isArchived FROM composerHeaders")
         .ok()?;
-    let parsed: Value = serde_json::from_str(&raw).ok()?;
-    let all = parsed.get("allComposers")?.as_array()?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, Option<String>>(0)?,
+                r.get::<_, Option<i64>>(1)?,
+                r.get::<_, Option<i64>>(2)?,
+                r.get::<_, Option<i64>>(3)?,
+            ))
+        })
+        .ok()?;
+    let mut out = Vec::new();
+    for (raw, updated, recency, archived) in rows.flatten() {
+        let Some(mut v) = raw.and_then(|r| serde_json::from_str::<Value>(&r).ok()) else { continue };
+        let Some(obj) = v.as_object_mut() else { continue };
+        if obj.get("lastUpdatedAt").and_then(Value::as_i64).is_none() {
+            if let Some(t) = updated.or(recency) {
+                obj.insert("lastUpdatedAt".into(), t.into());
+            }
+        }
+        if let Some(a) = archived {
+            obj.entry("isArchived").or_insert(Value::Bool(a != 0));
+        }
+        out.push(v);
+    }
+    Some(out)
+}
+
+fn read_composer_headers(conn: &Connection) -> Option<Vec<ComposerRow>> {
+    let all = composer_header_values(conn)?;
 
     let mut out = Vec::with_capacity(all.len());
-    for c in all {
+    for c in &all {
         let Some(id) = c.get("composerId").and_then(|v| v.as_str()) else {
             continue;
         };
@@ -371,5 +411,49 @@ fn empty() -> LiveActivity {
     LiveActivity {
         feed: Vec::new(),
         sessions: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_headers_from_the_key_or_the_table() {
+        // Before: one JSON list under an ItemTable key.
+        let old = Connection::open_in_memory().unwrap();
+        old.execute_batch(
+            r#"CREATE TABLE ItemTable (key TEXT, value TEXT);
+               INSERT INTO ItemTable VALUES ('composer.composerHeaders',
+                 '{"allComposers":[{"composerId":"a","lastUpdatedAt":5,"contextUsagePercent":40.0}]}');"#,
+        )
+        .unwrap();
+        let v = composer_header_values(&old).unwrap();
+        assert_eq!(v[0]["composerId"], "a");
+
+        // Grok Build, December 2026: a table, with times in columns.
+        let new = Connection::open_in_memory().unwrap();
+        new.execute_batch(
+            r#"CREATE TABLE ItemTable (key TEXT, value TEXT);
+               CREATE TABLE composerHeaders (composerId TEXT PRIMARY KEY, workspaceId TEXT, createdAt INTEGER,
+                 lastUpdatedAt INTEGER, isArchived INTEGER, isSubagent INTEGER, recency INTEGER,
+                 checkpointAt INTEGER, subagentTypeName TEXT, value TEXT);
+               INSERT INTO composerHeaders VALUES ('b', 'w', 1, NULL, 0, 0, 900, NULL, '',
+                 '{"composerId":"b","createdAt":1,"unifiedMode":"agent"}');
+               INSERT INTO composerHeaders VALUES ('c', 'w', 1, 700, 1, 0, 700, NULL, '',
+                 '{"composerId":"c","createdAt":1,"contextUsagePercent":62.5}');"#,
+        )
+        .unwrap();
+        let rows = read_composer_headers(&new).unwrap();
+        let b = rows.iter().find(|r| r.id == "b").unwrap();
+        assert_eq!(b.last_updated_ms, Some(900), "falls back to recency");
+        assert!(!b.archived);
+        let c = rows.iter().find(|r| r.id == "c").unwrap();
+        assert_eq!((c.last_updated_ms, c.archived, c.context_pct), (Some(700), true, Some(62.5)));
+
+        // Neither: nothing, not a panic.
+        let none = Connection::open_in_memory().unwrap();
+        none.execute_batch("CREATE TABLE ItemTable (key TEXT, value TEXT);").unwrap();
+        assert!(composer_header_values(&none).is_none());
     }
 }

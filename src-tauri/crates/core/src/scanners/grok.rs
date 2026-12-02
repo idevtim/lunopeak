@@ -379,6 +379,55 @@ pub fn read_events(transcript: &Path, start: i64, end: i64) -> Vec<crate::models
     out
 }
 
+// ── Plan usage ───────────────────────────────────────────────────────
+
+/// The Grok Build plan's usage pool, which the desktop app and the CLI
+/// share, from `grok usage --json` (the CLI's own sign-in, as Copilot's
+/// comes through `gh`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlanUsage {
+    pub plan: Option<String>,
+    pub used_percent: Option<f64>,
+    /// Unix seconds.
+    pub resets_at: Option<i64>,
+}
+
+/// `grok usage --json`, cached for two minutes (the card and the menu bar
+/// both poll). `None` when `grok` isn't installed or signed in.
+pub fn plan_usage() -> Option<PlanUsage> {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static CACHE: Mutex<Option<(Instant, Option<PlanUsage>)>> = Mutex::new(None);
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, hit)) = cache.as_ref() {
+        if at.elapsed() < Duration::from_secs(120) {
+            return hit.clone();
+        }
+    }
+    let fresh = crate::process_ext::output_within(
+        std::process::Command::new("grok").args(["usage", "--json"]),
+        Duration::from_secs(10),
+    )
+    .and_then(|out| parse_plan_usage(&String::from_utf8_lossy(&out)));
+    *cache = Some((Instant::now(), fresh.clone()));
+    fresh
+}
+
+pub fn parse_plan_usage(raw: &str) -> Option<PlanUsage> {
+    let v: Value = serde_json::from_str(raw).ok()?;
+    if v.get("status").and_then(Value::as_str) != Some("ok") {
+        return None;
+    }
+    let used_percent = v.get("usedPercent").and_then(Value::as_f64);
+    let resets_at = v
+        .get("resetsAt")
+        .and_then(Value::as_str)
+        .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+        .map(|t| t.timestamp());
+    let plan = v.get("plan").and_then(Value::as_str).filter(|p| !p.is_empty()).map(str::to_string);
+    (used_percent.is_some() || plan.is_some()).then_some(PlanUsage { plan, used_percent, resets_at })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -438,6 +487,19 @@ mod tests {
         assert_eq!(s.files_edited.get("/w/test.js"), Some(&1));
         assert_eq!(s.files_edited.len(), 1);
         assert_eq!(s.tool_uses.get("Bash"), Some(&2));
+    }
+
+    #[test]
+    fn reads_grok_usage() {
+        // `grok usage --json`, 2026-12-02.
+        let raw = r#"{"status":"ok","plan":"Free","period":null,"usedPercent":34.0,
+          "resetsAt":"2026-12-21T05:23:11Z","payAsYouGo":{"mode":"disabled"},"partialFailure":null}"#;
+        assert_eq!(
+            parse_plan_usage(raw),
+            Some(PlanUsage { plan: Some("Free".into()), used_percent: Some(34.0), resets_at: Some(1_797_830_591) })
+        );
+        assert_eq!(parse_plan_usage(r#"{"status":"error","message":"not signed in"}"#), None);
+        assert_eq!(parse_plan_usage("nope"), None);
     }
 
     #[test]

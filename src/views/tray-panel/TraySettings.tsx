@@ -528,15 +528,15 @@ function AgentsGroup({
           <div className="flex items-start gap-2.5 pb-2.5 pl-9 pr-3 pt-1">
             <div className={cn("min-w-0 flex-1", !agents.antigravity && "opacity-40")}>
               <RowText
-                label="Read plan limits from the running Antigravity app"
-                hint="Asks the app on this computer while it's open."
+                label="Read plan limits from Antigravity"
+                hint="Asks the agy CLI, or the app while it's open."
               />
             </div>
             <Switch
               checked={agents.antigravityLimits}
               disabled={!agents.antigravity}
               onChange={(v) => setAgents({ antigravityLimits: v })}
-              ariaLabel="Read plan limits from the running Antigravity app"
+              ariaLabel="Read plan limits from Antigravity"
             />
           </div>
         </div>

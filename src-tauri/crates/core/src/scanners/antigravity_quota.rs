@@ -1,18 +1,23 @@
-//! Antigravity's plan limits, read from the language server its desktop app
-//! or IDE runs. That server listens on random localhost ports and checks a
-//! CSRF token it receives on its command line (`--csrf_token`), so this
-//! finds `language_server*` processes, takes the token from their arguments,
-//! finds their listening ports and asks `RetrieveUserQuotaSummary` /
-//! `GetUserStatus`. It only ever talks to 127.0.0.1 and never sees a Google
-//! credential. Opt-in (`AgentSources::antigravity_limits`).
+//! Antigravity's plan limits. First from `agy usage --json`, the CLI's own
+//! quota report through its own sign-in (as Copilot's go through `gh`): no
+//! app needs to be open and LunoPeak never sees a Google credential. When
+//! `agy` isn't installed, from the language server the desktop app runs.
+//! That server listens on random localhost ports and checks a CSRF token it
+//! receives on its command line (`--csrf_token`), so this finds
+//! `language_server*` processes, takes the token from their arguments, finds
+//! their listening ports and asks `RetrieveUserQuotaSummary` /
+//! `GetUserStatus`, only ever on 127.0.0.1. Never print or log that token.
+//! Opt-in (`AgentSources::antigravity_limits`).
 //!
-//! The `agy` CLI's server needs a token that isn't on its command line, so
-//! limits show while the app or IDE is open; the last reading is kept (with
-//! a notice) after it closes.
+//! The `agy` CLI's server needs a token that isn't on its command line, and
+//! the Antigravity IDE (2.9, December 2026) no longer runs a server of its
+//! own (its agent is `agy`), so limits show while the desktop app is open;
+//! the last reading is kept (with a notice) after it closes, and before the
+//! first one a row says to open the app.
 
 use crate::models::{ModelLimit, ProviderUsage, UsageNotice, UsageWindow};
 use crate::process_ext::NoWindow;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::process::Command;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -40,7 +45,11 @@ pub fn usage(force: bool) -> Option<ProviderUsage> {
         };
         *cache = Some(Cached { checked: Instant::now(), last_good });
     }
-    let (at, p) = cache.as_ref()?.last_good.as_ref()?;
+    // Never read yet: a row saying where the numbers come from, so turning
+    // the setting on doesn't look like it did nothing.
+    let Some((at, p)) = cache.as_ref().and_then(|c| c.last_good.as_ref()) else {
+        return Some(waiting());
+    };
     if at.elapsed() < TTL + Duration::from_secs(5) {
         return Some(p.clone());
     }
@@ -50,10 +59,37 @@ pub fn usage(force: bool) -> Option<ProviderUsage> {
     let mut stale = p.clone();
     stale.notice = Some(UsageNotice {
         kind: "staleSource".into(),
-        message: "Open Antigravity to refresh".into(),
+        message: "Couldn't reach Antigravity, so this is the last reading".into(),
         retry_at: None,
     });
     Some(stale)
+}
+
+/// The row shown before the first reading: no meters, just how to get one.
+/// Only the desktop app runs the server; the IDE (2.9+) and `agy` don't.
+fn waiting() -> ProviderUsage {
+    let empty = |secs: u32| UsageWindow {
+        used_percent: None,
+        tokens: 0,
+        cost_usd: 0.0,
+        message_count: 0,
+        resets_at: None,
+        window_seconds: secs,
+        unlimited: false,
+        label: None,
+    };
+    ProviderUsage {
+        provider: crate::agents::Agent::Antigravity.id().into(),
+        plan: None,
+        five_hour: empty(5 * 60 * 60),
+        weekly: empty(7 * 24 * 60 * 60),
+        notice: Some(UsageNotice {
+            kind: "staleSource".into(),
+            message: "Install the agy CLI or open the Antigravity app to see its limits".into(),
+            retry_at: None,
+        }),
+        model_limits: Vec::new(),
+    }
 }
 
 /// A language server we can talk to: its token and listening ports.
@@ -156,6 +192,48 @@ fn call(client: &reqwest::blocking::Client, server: &Server, port: u16, method: 
 }
 
 fn fetch() -> Option<ProviderUsage> {
+    from_cli().or_else(from_server)
+}
+
+/// `agy usage --json`, given 10 seconds (it asks Google, so it can stall
+/// offline).
+fn from_cli() -> Option<ProviderUsage> {
+    let out = crate::process_ext::output_within(
+        Command::new("agy").args(["usage", "--json"]),
+        Duration::from_secs(10),
+    )?;
+    parse_cli(&String::from_utf8_lossy(&out))
+}
+
+/// `agy usage --json`'s groups are the language server's quota summary in
+/// snake_case; rename the fields and reuse `parse_summary`.
+pub fn parse_cli(raw: &str) -> Option<ProviderUsage> {
+    let v: Value = serde_json::from_str(raw).ok()?;
+    let groups: Vec<Value> = v
+        .pointer("/command/data/groups")?
+        .as_array()?
+        .iter()
+        .map(|g| {
+            let buckets: Vec<Value> = g
+                .get("buckets")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(|b| {
+                    json!({
+                        "window": b.get("window"),
+                        "remainingFraction": b.get("remaining_fraction"),
+                        "resetTime": b.get("reset_time"),
+                    })
+                })
+                .collect();
+            json!({ "displayName": g.get("name"), "buckets": buckets })
+        })
+        .collect();
+    parse_summary(&json!({ "response": { "groups": groups } }), None)
+}
+
+fn from_server() -> Option<ProviderUsage> {
     // The server's certificate is self-signed; only ever used for 127.0.0.1.
     let client = reqwest::blocking::Client::builder()
         .danger_accept_invalid_certs(true)
@@ -279,6 +357,23 @@ mod tests {
         assert_eq!(p.model_limits.len(), 1);
         assert!((p.model_limits[0].window.used_percent.unwrap() - 10.0).abs() < 1e-9);
         assert!(parse_summary(&serde_json::json!({"response":{"groups":[]}}), None).is_none());
+    }
+
+    #[test]
+    fn reads_agy_usage() {
+        // `agy usage --json`, trimmed from a real run (agy, 2026-12-02).
+        let raw = r#"{"conversation_id":"","status":"SUCCESS","response":"Gemini Models\tWeekly Limit Remaining\t91%",
+          "command":{"name":"usage","data":{"description":"Within each group, models share a weekly limit.","groups":[
+            {"name":"Gemini Models","description":"Models within this group: Gemini 4 Hydrogen","buckets":[
+              {"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly",
+               "remaining_fraction":0.905348002910614,"reset_time":"2026-12-08T22:19:31Z"}]}]}}}"#;
+        let p = parse_cli(raw).unwrap();
+        assert_eq!(p.provider, "antigravity");
+        assert_eq!(p.five_hour.label.as_deref(), Some("This week · Gemini Models"));
+        assert!((p.five_hour.used_percent.unwrap() - 9.4652).abs() < 1e-3);
+        assert_eq!(p.five_hour.resets_at, Some(1_796_768_371));
+        assert!(parse_cli(r#"{"status":"ERROR"}"#).is_none());
+        assert!(parse_cli("not json").is_none());
     }
 
     #[test]

@@ -716,8 +716,8 @@ function AgentsCategory({ s, update, platform }: { s: Settings; update: Update; 
             label="Read plan usage from cursor.com"
             hint={
               platform === "macos"
-                ? "Uses your browser sign-in. macOS asks for Keychain access the first time."
-                : "Uses your browser sign-in."
+                ? "Only when the grok CLI can't report your plan. Uses your browser sign-in; macOS asks for Keychain access the first time."
+                : "Only when the grok CLI can't report your plan. Uses your browser sign-in."
             }
             keywords="cursor web plan usage on-demand spend"
             dimmed={!s.agents.cursor}
@@ -737,8 +737,8 @@ function AgentsCategory({ s, update, platform }: { s: Settings; update: Update; 
         {shown("antigravity") && (
           <SettingRow
             className="pl-12"
-            label="Read plan limits from the running Antigravity app"
-            hint="Asks the Antigravity app or IDE on this computer, while it's open. Nothing leaves your machine."
+            label="Read plan limits from Antigravity"
+            hint="Asks the agy CLI, through your own Antigravity sign-in. Without agy, asks the Antigravity app while it's open."
             keywords="antigravity plan limits quota weekly gemini"
             dimmed={!s.agents.antigravity}
             control={
@@ -746,7 +746,7 @@ function AgentsCategory({ s, update, platform }: { s: Settings; update: Update; 
                 checked={s.agents.antigravityLimits}
                 disabled={!s.agents.antigravity}
                 onChange={(v) => setAgent("antigravityLimits", v)}
-                ariaLabel="Read plan limits from the running Antigravity app"
+                ariaLabel="Read plan limits from Antigravity"
               />
             }
           />

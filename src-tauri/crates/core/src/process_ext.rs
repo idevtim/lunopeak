@@ -20,6 +20,38 @@ impl NoWindow for Command {
     }
 }
 
+/// Run `cmd` and return its stdout if it exits successfully within `limit`;
+/// past that it's killed. For CLIs that ask a server (`grok usage`, `agy
+/// usage`) and could stall offline. Keep the output small: stdout isn't
+/// drained until exit.
+pub fn output_within(cmd: &mut Command, limit: std::time::Duration) -> Option<Vec<u8>> {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+    let mut child = cmd
+        .no_window()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(_)) | Err(_) => return None,
+            Ok(None) if started.elapsed() > limit => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+        }
+    }
+    let mut out = Vec::new();
+    std::io::Read::read_to_end(&mut child.stdout.take()?, &mut out).ok()?;
+    Some(out)
+}
+
 /// Augment `$PATH` so subprocesses can find user-installed CLIs (gh, git from
 /// Homebrew/scoop/etc.) regardless of how the app was launched. GUI launches
 /// don't always inherit the same PATH as a terminal shell:
@@ -66,6 +98,7 @@ fn platform_path_candidates() -> Vec<std::path::PathBuf> {
         let home = PathBuf::from(home);
         v.push(home.join(".cargo/bin"));
         v.push(home.join(".local/bin"));
+        v.push(home.join(".grok/bin"));
     }
     v
 }
@@ -83,6 +116,7 @@ fn platform_path_candidates() -> Vec<std::path::PathBuf> {
         let home = PathBuf::from(home);
         v.push(home.join(".cargo/bin"));
         v.push(home.join(".local/bin"));
+        v.push(home.join(".grok/bin"));
         v.push(home.join(".local/share/flatpak/exports/bin"));
         v.push(home.join(".linuxbrew/bin"));
     }
