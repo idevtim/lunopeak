@@ -868,6 +868,8 @@ fn pick_leading<'a>(
         TrayPinnedProvider::Claude => providers.iter().find(|p| p.provider == "claude").copied(),
         TrayPinnedProvider::Codex => providers.iter().find(|p| p.provider == "codex").copied(),
         TrayPinnedProvider::Cursor => providers.iter().find(|p| p.provider == "cursor").copied(),
+        TrayPinnedProvider::Copilot => providers.iter().find(|p| p.provider == "copilot").copied(),
+        TrayPinnedProvider::Antigravity => providers.iter().find(|p| p.provider == "antigravity").copied(),
     }
 }
 

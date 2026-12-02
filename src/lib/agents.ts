@@ -1,4 +1,4 @@
-import type { ActiveProcess, LiveAgent } from "@/types/api";
+import type { ActiveProcess, AgentSources, LiveAgent } from "@/types/api";
 
 /**
  * The coding agents LunoPeak tracks — the TS mirror of `agents::Agent`.
@@ -157,4 +157,20 @@ export function agentOfProcessName(name: string): LiveAgent | null {
 export function agentOfProcess(p: Pick<ActiveProcess, "name" | "agent">): LiveAgent | null {
   if (p.agent && isAgent(p.agent)) return p.agent;
   return agentOfProcessName(p.name);
+}
+
+/** The Settings switch that turns `agent` on, by id. */
+export const AGENT_SETTING: Record<LiveAgent, keyof AgentSources> = {
+  claude: "claudeCode",
+  codex: "codex",
+  cursor: "cursor",
+  copilot: "copilot",
+  grok: "grok",
+  antigravity: "antigravity",
+};
+
+/** Whether the user tracks `agent`; unknown ids count as on. */
+export function agentEnabled(sources: AgentSources | undefined, agent: string): boolean {
+  if (!sources || !isAgent(agent)) return true;
+  return sources[AGENT_SETTING[agent]] !== false;
 }

@@ -175,6 +175,8 @@ pub enum TrayPinnedProvider {
     Claude,
     Codex,
     Cursor,
+    Copilot,
+    Antigravity,
 }
 
 /// Which usage window's percent the tray-icon title shows. The 5h session

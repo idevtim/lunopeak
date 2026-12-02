@@ -85,7 +85,7 @@ export interface InstalledAgents {
   antigravity: boolean;
 }
 
-export type TrayPinnedProvider = "auto" | "claude" | "codex" | "cursor";
+export type TrayPinnedProvider = "auto" | "claude" | "codex" | "cursor" | "copilot" | "antigravity";
 
 /**
  * `fable` is Claude's Fable-scoped weekly cap; providers without one fall
