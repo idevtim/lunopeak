@@ -228,6 +228,12 @@ fn match_target(proc_: &sysinfo::Process) -> Option<String> {
             .copied()
     };
 
+    // `claude --chrome-native-host` is the bridge Chrome starts for the
+    // Claude in Chrome extension (cwd `~/.claude/chrome`), not a session.
+    if proc_.cmd().iter().any(|a| a == "--chrome-native-host") {
+        return None;
+    }
+
     let proc_name = proc_.name().to_string_lossy().into_owned();
     let normalized = normalize(&proc_name);
 
@@ -365,6 +371,15 @@ fn is_project_cwd(cwd: Option<&str>, home: Option<&str>) -> bool {
     if let Some(home) = home {
         let home_trimmed = home.trim_end_matches(|c| c == '/' || c == '\\');
         if eq_path(trimmed, home_trimmed) {
+            return false;
+        }
+        // App data and caches, where helpers (language servers, extension
+        // hosts) run: `~/Library` on macOS, `~/.cache` on Linux.
+        if !cfg!(target_os = "windows")
+            && ["Library", ".cache"]
+                .iter()
+                .any(|d| starts_with_path(trimmed, &format!("{home_trimmed}/{d}")))
+        {
             return false;
         }
     }
@@ -818,4 +833,30 @@ pub fn git_pull(path: &str) -> Result<String, String> {
     }
     let combined = if stdout.is_empty() { stderr } else { stdout };
     Ok(combined)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_data_and_caches_are_not_projects() {
+        let home = Some("/Users/me");
+        assert!(is_project_cwd(Some("/Users/me/Sites/app"), home));
+        assert!(is_project_cwd(Some("/Users/me/Library-notes"), home));
+        if !cfg!(target_os = "windows") {
+            assert!(!is_project_cwd(Some("/Users/me/Library/Caches/aws/language-servers/x"), home));
+            assert!(!is_project_cwd(Some("/Users/me/.cache/thing"), home));
+        }
+        assert!(!is_project_cwd(Some("/Users/me"), home));
+    }
+
+    /// `cargo test -p lunopeak-core processes_live -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn processes_live() {
+        for p in scan() {
+            println!("{} {:?} {:?} {:?}", p.pid, p.name, p.agent, p.cwd);
+        }
+    }
 }
