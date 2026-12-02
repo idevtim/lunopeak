@@ -283,12 +283,12 @@ fn cursor_enabled(app: &AppHandle, cache: &SettingsCache) -> bool {
 fn sources(app: &AppHandle, cache: &SettingsCache) -> Sources {
     cache
         .load(app)
-        .map(|s| Sources::from(&s.agents))
+        .map(|s| Sources::from(&s))
         .unwrap_or(Sources::ALL)
 }
 
 /// This machine's sessions from every enabled agent.
-fn all_sessions(src: Sources, caches: &SessionCaches) -> Result<Vec<Session>, String> {
+fn all_sessions(src: &Sources, caches: &SessionCaches) -> Result<Vec<Session>, String> {
     lunopeak_core::feeds::sessions(src, caches).map_err(|e| format!("{e:#}"))
 }
 
@@ -533,7 +533,7 @@ pub async fn get_repos_overview(
     blocking(move || {
         let s = settings_cache.load(&app)?;
         let repos = repo_cache.get_or_scan(&s.scan_dirs, &s.exclude_dirs)?;
-        let sessions = lunopeak_core::feeds::sessions(src, &caches).unwrap_or_default();
+        let sessions = lunopeak_core::feeds::sessions(&src, &caches).unwrap_or_default();
         let by_repo_path: Vec<(String, String)> = repos
             .iter()
             .map(|r| (r.name.clone(), r.path.clone()))
@@ -651,7 +651,7 @@ pub async fn get_repo_detail(
             .iter()
             .map(|r| (r.name.clone(), r.path.clone()))
             .collect();
-        let sessions = lunopeak_core::feeds::sessions(src, &caches).unwrap_or_default();
+        let sessions = lunopeak_core::feeds::sessions(&src, &caches).unwrap_or_default();
         let activities = scanners::git_log::repo_activity(&sessions, &by_repo_path);
         let activity30d = activities
             .into_iter()
@@ -967,7 +967,7 @@ pub async fn get_sessions(
     let src = sources(&app, settings_cache.inner());
     let caches = caches.inner().clone();
     blocking(move || {
-        let mut sessions = all_sessions(src, &caches)?;
+        let mut sessions = all_sessions(&src, &caches)?;
         sessions.sort_by(|a, b| b.end_ts.cmp(&a.end_ts));
         Ok(sessions)
     })
@@ -982,7 +982,7 @@ pub async fn get_session_stats(
 ) -> Result<SessionStats, String> {
     let src = sources(&app, settings_cache.inner());
     let caches = caches.inner().clone();
-    blocking(move || Ok(scanners::sessions::stats(&all_sessions(src, &caches)?))).await
+    blocking(move || Ok(scanners::sessions::stats(&all_sessions(&src, &caches)?))).await
 }
 
 #[tauri::command]
@@ -994,7 +994,7 @@ pub async fn get_costs(
     let src = sources(&app, settings_cache.inner());
     let caches = caches.inner().clone();
     blocking(move || {
-        let sessions = all_sessions(src, &caches)?;
+        let sessions = all_sessions(&src, &caches)?;
         let costs = scanners::sessions::costs(&sessions);
         // Fresh numbers in hand — hand today's total to the terminal status line.
         crate::statusline::write_snapshot(&costs.by_day);
@@ -1013,7 +1013,7 @@ pub async fn get_repo_cost_detail(
     let src = sources(&app, settings_cache.inner());
     let caches = caches.inner().clone();
     blocking(move || {
-        let sessions = all_sessions(src, &caches)?;
+        let sessions = all_sessions(&src, &caches)?;
         Ok(scanners::sessions::repo_cost_detail(&sessions, &repo_key))
     })
     .await
@@ -1026,7 +1026,7 @@ pub async fn get_session_detail(
     id: String,
 ) -> Result<Option<SessionDetail>, String> {
     let src = sources(&app, settings_cache.inner());
-    blocking(move || Ok(lunopeak_core::feeds::session_detail(src, &id))).await
+    blocking(move || Ok(lunopeak_core::feeds::session_detail(&src, &id))).await
 }
 
 #[tauri::command]
@@ -1036,7 +1036,7 @@ pub async fn search_transcripts(
     query: String,
 ) -> Result<Vec<TranscriptMatch>, String> {
     let src = sources(&app, settings_cache.inner());
-    blocking(move || Ok(lunopeak_core::feeds::search_transcripts(src, &query))).await
+    blocking(move || Ok(lunopeak_core::feeds::search_transcripts(&src, &query))).await
 }
 
 #[tauri::command]
@@ -1045,7 +1045,7 @@ pub async fn get_active_processes(
     settings_cache: State<'_, SettingsCache>,
 ) -> Result<Vec<ActiveProcess>, String> {
     let src = sources(&app, settings_cache.inner());
-    blocking(move || Ok(lunopeak_core::feeds::active_processes(src))).await
+    blocking(move || Ok(lunopeak_core::feeds::active_processes(&src))).await
 }
 
 #[tauri::command]
@@ -1072,7 +1072,7 @@ pub async fn get_live_activity(
         });
     }
     let limit = limit.unwrap_or(40);
-    blocking(move || Ok(lunopeak_core::feeds::live_activity(src, limit))).await
+    blocking(move || Ok(lunopeak_core::feeds::live_activity(&src, limit))).await
 }
 
 /// Context-window fill for every running agent session — one row per Claude
@@ -1088,7 +1088,7 @@ pub async fn get_live_contexts(
     if !src.any() {
         return Ok(Vec::new());
     }
-    blocking(move || Ok(lunopeak_core::feeds::live_contexts(src))).await
+    blocking(move || Ok(lunopeak_core::feeds::live_contexts(&src))).await
 }
 
 // ── Other machines (lunopeak-node) ──────────────────────────────────────
@@ -1383,7 +1383,7 @@ pub async fn get_remote_nodes(
     let hub = hub.inner().clone();
     let caches = caches.inner().clone();
     blocking(move || {
-        let local = all_sessions(src, &caches)?;
+        let local = all_sessions(&src, &caches)?;
         let ids: std::collections::HashSet<String> = local.into_iter().map(|s| s.id).collect();
         // Count what each node actually adds, not what it published: sessions
         // this machine (or an earlier node) already has are dropped.
@@ -1427,7 +1427,7 @@ pub async fn get_remote_sessions(
     let caches = caches.inner().clone();
     blocking(move || {
         let local: std::collections::HashSet<String> =
-            all_sessions(src, &caches)?.into_iter().map(|s| s.id).collect();
+            all_sessions(&src, &caches)?.into_iter().map(|s| s.id).collect();
         Ok(hub.sessions(&root, me.as_deref(), None, &local))
     })
     .await
@@ -1450,7 +1450,7 @@ pub async fn get_machine_costs(
     let hub = hub.inner().clone();
     let caches = caches.inner().clone();
     blocking(move || {
-        let local = all_sessions(src, &caches)?;
+        let local = all_sessions(&src, &caches)?;
         let ids: std::collections::HashSet<String> = local.iter().map(|s| s.id.clone()).collect();
         // Each node already applied its own machine's agent settings.
         let remote = hub.sessions(&root, me.as_deref(), None, &ids);
@@ -1960,7 +1960,7 @@ pub async fn get_timeline(
     let repo_cache = repo_cache.inner().clone();
     blocking(move || {
         let repos = repo_index(&app, &settings_cache, &repo_cache)?;
-        let sessions = all_sessions(src, &caches)?;
+        let sessions = all_sessions(&src, &caches)?;
         Ok(scanners::git_log::timeline(&sessions, &repos))
     })
     .await
@@ -1979,7 +1979,7 @@ pub async fn get_repo_activity(
     let repo_cache = repo_cache.inner().clone();
     blocking(move || {
         let repos = repo_index(&app, &settings_cache, &repo_cache)?;
-        let sessions = all_sessions(src, &caches)?;
+        let sessions = all_sessions(&src, &caches)?;
         Ok(scanners::git_log::repo_activity(&sessions, &repos))
     })
     .await
@@ -1998,7 +1998,7 @@ pub async fn get_tool_stats(
     let src = sources(&app, settings_cache.inner());
     let caches = caches.inner().clone();
     blocking(move || {
-        let sessions = all_sessions(src, &caches)?;
+        let sessions = all_sessions(&src, &caches)?;
         let filtered: Vec<_> = match project.as_deref() {
             Some(name) if !name.is_empty() => sessions
                 .into_iter()
@@ -2180,7 +2180,7 @@ pub async fn get_repo_insights(
     let repo_cache = repo_cache.inner().clone();
     blocking(move || {
         let repos = repo_index(&app, &settings_cache, &repo_cache)?;
-        let sessions = lunopeak_core::feeds::sessions(src, &caches).unwrap_or_default();
+        let sessions = lunopeak_core::feeds::sessions(&src, &caches).unwrap_or_default();
         Ok(scanners::insights::collect(&repos, days, &sessions))
     })
     .await
@@ -2228,7 +2228,7 @@ pub async fn get_pr_insights(
         };
         // Costs come from local sessions, so they're joined on every call
         // rather than frozen into the 5-minute gh cache.
-        let sessions = lunopeak_core::feeds::sessions(src, &caches).unwrap_or_default();
+        let sessions = lunopeak_core::feeds::sessions(&src, &caches).unwrap_or_default();
         scanners::insights::attach_pr_costs(&mut result, &sessions);
         Ok(result)
     })
@@ -2296,12 +2296,12 @@ pub async fn get_dashboard_summary(
     blocking(move || {
         let s = settings_cache.load(&app)?;
         let repos = repo_cache.get_or_scan(&s.scan_dirs, &s.exclude_dirs)?;
-        let src = Sources::from(&s.agents);
-        let sessions = all_sessions(src, &caches)?;
+        let src = Sources::from(&s);
+        let sessions = all_sessions(&src, &caches)?;
         // Same agent gate as everywhere else, so Active Sessions stays
         // consistent with the user's settings.
         let active = if src.any() {
-            lunopeak_core::feeds::active_processes(src)
+            lunopeak_core::feeds::active_processes(&src)
         } else {
             Vec::new()
         };

@@ -54,7 +54,7 @@ impl Publishers {
 
     /// Collect and write whatever changed. Live data every call, sessions
     /// once `sessions_interval` has passed. Returns write errors, if any.
-    pub fn tick(&mut self, cfg: &ShareConfig, src: Sources, caches: &Caches) -> Vec<String> {
+    pub fn tick(&mut self, cfg: &ShareConfig, src: &Sources, caches: &Caches) -> Vec<String> {
         let mut errors = Vec::new();
         let data = collect_live(src, cfg);
         // A process's runtime and memory change on every scan; leave them
@@ -72,7 +72,7 @@ impl Publishers {
     }
 }
 
-pub fn collect_live(src: Sources, cfg: &ShareConfig) -> LiveData {
+pub fn collect_live(src: &Sources, cfg: &ShareConfig) -> LiveData {
     let mut data = LiveData {
         activity: feeds::live_activity(src, 40),
         contexts: feeds::live_contexts(src),
@@ -86,7 +86,7 @@ pub fn collect_live(src: Sources, cfg: &ShareConfig) -> LiveData {
     data
 }
 
-pub fn collect_sessions(src: Sources, cfg: &ShareConfig, caches: &Caches) -> SessionsData {
+pub fn collect_sessions(src: &Sources, cfg: &ShareConfig, caches: &Caches) -> SessionsData {
     let mut all = feeds::sessions(src, caches).unwrap_or_else(|e| {
         crate::elog!(error, "share", "session scan failed: {e:#}");
         Vec::new()

@@ -148,10 +148,10 @@ impl Running {
             }
         }
 
-        let src = Sources::from(&settings.agents);
+        let src = Sources::from(&settings);
         let caches: Caches = app.state::<Caches>().inner().clone();
         let errors = match self.publishers.as_mut() {
-            Some((_, p)) => p.tick(&cfg, src, &caches),
+            Some((_, p)) => p.tick(&cfg, &src, &caches),
             None => Vec::new(),
         };
         write_status(

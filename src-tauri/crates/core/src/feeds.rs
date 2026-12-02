@@ -9,8 +9,9 @@ use crate::models::{
 };
 use crate::scanners;
 
-/// Which providers to read. Mirrors the on/off half of `AgentSources`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Which providers to read (the on/off half of `AgentSources`), and which
+/// project folders' session history to leave out (`Settings::exclude_dirs`).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sources {
     pub claude: bool,
     pub codex: bool,
@@ -18,6 +19,8 @@ pub struct Sources {
     pub copilot: bool,
     pub grok: bool,
     pub antigravity: bool,
+    /// Sessions whose project is inside one of these are skipped.
+    pub exclude: Option<std::sync::Arc<[std::path::PathBuf]>>,
 }
 
 impl Sources {
@@ -28,9 +31,23 @@ impl Sources {
         copilot: true,
         grok: true,
         antigravity: true,
+        exclude: None,
     };
 
-    pub fn on(self, agent: Agent) -> bool {
+    /// These sources, leaving out sessions inside `dirs`.
+    pub fn excluding(mut self, dirs: &[String]) -> Self {
+        self.exclude = (!dirs.is_empty()).then(|| dirs.iter().map(std::path::PathBuf::from).collect());
+        self
+    }
+
+    /// Whether a session in `project` is left out.
+    pub fn excludes(&self, project: Option<&str>) -> bool {
+        let (Some(dirs), Some(p)) = (self.exclude.as_deref(), project) else { return false };
+        let p = std::path::Path::new(p);
+        dirs.iter().any(|d| p.starts_with(d))
+    }
+
+    pub fn on(&self, agent: Agent) -> bool {
         match agent {
             Agent::Claude => self.claude,
             Agent::Codex => self.codex,
@@ -41,12 +58,12 @@ impl Sources {
         }
     }
 
-    pub fn any(self) -> bool {
+    pub fn any(&self) -> bool {
         Agent::ALL.into_iter().any(|a| self.on(a))
     }
 
     /// The enabled agents, in `Agent::ALL` order.
-    pub fn enabled(self) -> impl Iterator<Item = Agent> {
+    pub fn enabled(&self) -> impl Iterator<Item = Agent> + '_ {
         Agent::ALL.into_iter().filter(move |a| self.on(*a))
     }
 }
@@ -60,13 +77,21 @@ impl From<&AgentSources> for Sources {
             copilot: a.copilot,
             grok: a.grok,
             antigravity: a.antigravity,
+            exclude: None,
         }
+    }
+}
+
+/// The enabled agents plus the excluded project folders.
+impl From<&crate::models::Settings> for Sources {
+    fn from(s: &crate::models::Settings) -> Self {
+        Sources::from(&s.agents).excluding(&s.exclude_dirs)
     }
 }
 
 /// Tool-use feed (newest first, at most `limit`) plus per-session state from
 /// every enabled provider.
-pub fn live_activity(src: Sources, limit: usize) -> LiveActivity {
+pub fn live_activity(src: &Sources, limit: usize) -> LiveActivity {
     let mut feed: Vec<LiveEvent> = Vec::new();
     let mut sessions: Vec<SessionLiveState> = Vec::new();
     for agent in src.enabled() {
@@ -86,7 +111,7 @@ pub fn live_activity(src: Sources, limit: usize) -> LiveActivity {
 }
 
 /// Context-window fill for each running session, busy first, then freshest.
-pub fn live_contexts(src: Sources) -> Vec<LiveContext> {
+pub fn live_contexts(src: &Sources) -> Vec<LiveContext> {
     let mut out = Vec::new();
     // Claude maps pids itself; the others pair against the process table, so
     // only pay for the full scan when one of them is on.
@@ -115,7 +140,7 @@ pub fn live_contexts(src: Sources) -> Vec<LiveContext> {
 
 /// Running agent processes, minus providers the user switched off so the
 /// Live view doesn't surface a PID for a source that's gated everywhere else.
-pub fn active_processes(src: Sources) -> Vec<ActiveProcess> {
+pub fn active_processes(src: &Sources) -> Vec<ActiveProcess> {
     let mut procs = scanners::processes::scan();
     procs.retain(|p| process_agent(p).is_none_or(|a| src.on(a)));
     procs
@@ -144,7 +169,7 @@ pub struct SessionCaches {
 /// This machine's sessions from every enabled agent, each stamped with its
 /// `agent`. A failing Claude scan fails the call, as it always has; the
 /// others log and are skipped so one unreadable store can't blank Costs.
-pub fn sessions(src: Sources, caches: &SessionCaches) -> anyhow::Result<Vec<Session>> {
+pub fn sessions(src: &Sources, caches: &SessionCaches) -> anyhow::Result<Vec<Session>> {
     let mut out = Vec::new();
     for agent in src.enabled() {
         let scanned = match agent {
@@ -164,12 +189,15 @@ pub fn sessions(src: Sources, caches: &SessionCaches) -> anyhow::Result<Vec<Sess
             Err(e) => crate::elog!(error, "sessions", "{agent} session scan failed: {e:#}"),
         }
     }
+    if src.exclude.is_some() {
+        out.retain(|s| !src.excludes(s.project_path.as_deref()));
+    }
     Ok(out)
 }
 
 /// A session's replay from whichever enabled agent has it. Codex and Cursor
 /// keep no replayable log yet.
-pub fn session_detail(src: Sources, id: &str) -> Option<crate::models::SessionDetail> {
+pub fn session_detail(src: &Sources, id: &str) -> Option<crate::models::SessionDetail> {
     src.enabled().find_map(|agent| match agent {
         Agent::Claude => scanners::sessions::scan_detail(id),
         Agent::Copilot => scanners::copilot::detail(id),
@@ -181,7 +209,7 @@ pub fn session_detail(src: Sources, id: &str) -> Option<crate::models::SessionDe
 
 /// Sessions whose conversation mentions `query`, most hits first, across
 /// every enabled agent with a readable log.
-pub fn search_transcripts(src: Sources, query: &str) -> Vec<crate::models::TranscriptMatch> {
+pub fn search_transcripts(src: &Sources, query: &str) -> Vec<crate::models::TranscriptMatch> {
     use crate::models::TranscriptMatch;
     let needle = query.trim().to_lowercase();
     if needle.chars().count() < 2 {
@@ -242,6 +270,40 @@ fn text_hits(events: &[crate::models::SessionEvent], needle: &str) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    use super::Sources;
+
+    #[test]
+    fn excluded_folders_drop_their_sessions() {
+        let src = Sources::ALL.excluding(&["/me/Sites/old".into(), "/me/Sites/client/".into()]);
+        assert!(src.excludes(Some("/me/Sites/old")));
+        assert!(src.excludes(Some("/me/Sites/old/legacy")));
+        assert!(src.excludes(Some("/me/Sites/client/site")));
+        assert!(!src.excludes(Some("/me/Sites/older")));
+        assert!(!src.excludes(Some("/me/Sites/app")));
+        assert!(!src.excludes(None));
+        assert!(!Sources::ALL.excludes(Some("/me/Sites/old")));
+        assert_eq!(Sources::ALL.excluding(&[]).exclude, None);
+        // Settings carry them through.
+        let mut settings = crate::models::Settings::default();
+        settings.exclude_dirs = vec!["/me/Sites/old".into()];
+        assert!(Sources::from(&settings).excludes(Some("/me/Sites/old/x")));
+    }
+
+    /// `LUNOPEAK_EXCLUDE=/path/a,/path/b cargo test -p lunopeak-core exclude_live -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn exclude_live() {
+        let dirs: Vec<String> = std::env::var("LUNOPEAK_EXCLUDE").unwrap_or_default().split(',').map(String::from).collect();
+        let caches = super::SessionCaches::default();
+        let total = |src: &Sources| {
+            let s = super::sessions(src, &caches).unwrap();
+            (s.len(), s.iter().map(|x| x.cost_usd).sum::<f64>())
+        };
+        let (n, cost) = total(&Sources::ALL);
+        let (m, kept) = total(&Sources::ALL.excluding(&dirs));
+        println!("all: {n} sessions ${cost:.2}; excluding {dirs:?}: {m} sessions ${kept:.2}");
+    }
+
     /// `cargo test -p lunopeak-core detail_live -- --ignored --nocapture`
     #[test]
     #[ignore]
@@ -252,12 +314,12 @@ mod tests {
             "a56755bc-d14f-4cd1-8927-f5e1af6d54b7,9aeffe68-7be1-41a7-abd9-a2ac9143f5c3,61f151db-723d-45ff-b929-c091e9b53cf5".into()
         });
         for id in ids.split(',') {
-            let d = super::session_detail(src, id).expect(id);
+            let d = super::session_detail(&src, id).expect(id);
             println!("{id} {:?} ${:.4} events:", d.project_name, d.cost_usd);
             for e in &d.events {
                 println!("  {} {} {:?} {:?} {:?} {:?}{}", e.ts, e.kind, e.tool_name, e.text.as_deref().map(|t| t.chars().take(50).collect::<String>()), e.tool_summary, e.tool_result.as_deref().map(|t| t.chars().take(60).collect::<String>()), if e.is_error { " ERROR" } else { "" });
             }
         }
-        println!("search hello: {:?}", super::search_transcripts(src, "hello").iter().take(6).collect::<Vec<_>>());
+        println!("search hello: {:?}", super::search_transcripts(&src, "hello").iter().take(6).collect::<Vec<_>>());
     }
 }

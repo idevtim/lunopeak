@@ -208,7 +208,7 @@ fn start(mut args: Args) {
     let mut publishers = Publishers::new(&dirs, args.sessions_interval);
     let caches = Caches::default();
     let tick = |p: &mut Publishers| {
-        for e in p.tick(&cfg, sources(), &caches) {
+        for e in p.tick(&cfg, &sources(), &caches) {
             eprintln!("lunopeak-node: {e}");
         }
     };
@@ -325,13 +325,20 @@ fn unpair(state_dir: &Path, who: &str) {
 /// (`initialized: false`, e.g. an old install's `codex: false` default) count
 /// as all-on, the same as the app's own loader decides.
 fn sources() -> Sources {
-    lunopeak_core::statusline::app_dir()
+    let settings = lunopeak_core::statusline::app_dir()
         .and_then(|d| std::fs::read(d.join("settings.json")).ok())
-        .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok())
+        .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok());
+    // The folders excluded in the app are left out here too.
+    let exclude: Vec<String> = settings
+        .as_ref()
+        .and_then(|v| serde_json::from_value(v.get("excludeDirs")?.clone()).ok())
+        .unwrap_or_default();
+    settings
         .and_then(|v| serde_json::from_value::<AgentSources>(v.get("agents")?.clone()).ok())
         .filter(|a| a.initialized)
         .map(|a| Sources::from(&a))
         .unwrap_or(Sources::ALL)
+        .excluding(&exclude)
 }
 
 /// `Ok(None)` means help or version was printed and there's nothing to run.

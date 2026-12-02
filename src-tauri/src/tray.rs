@@ -171,8 +171,8 @@ fn refresh_statusline_snapshot(app: &AppHandle, settings: &Settings) {
         return;
     }
     let caches = app.state::<lunopeak_core::feeds::SessionCaches>();
-    let src = lunopeak_core::feeds::Sources::from(&settings.agents);
-    let sessions = lunopeak_core::feeds::sessions(src, caches.inner()).unwrap_or_default();
+    let src = lunopeak_core::feeds::Sources::from(settings);
+    let sessions = lunopeak_core::feeds::sessions(&src, caches.inner()).unwrap_or_default();
     crate::statusline::write_snapshot(&scanners::sessions::costs(&sessions).by_day);
 }
 

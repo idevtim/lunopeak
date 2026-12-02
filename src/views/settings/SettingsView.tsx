@@ -217,8 +217,10 @@ export function SettingsView() {
         prevAgents.grok !== nextAgents.grok ||
         prevAgents.antigravity !== nextAgents.antigravity ||
         prevAgents.antigravityLimits !== nextAgents.antigravityLimits;
+      // Excluded folders drop sessions and spend the same way.
+      const foldersChanged = (ctx?.prev?.excludeDirs ?? []).join("\n") !== next.excludeDirs.join("\n");
 
-      if (agentsChanged) {
+      if (agentsChanged || foldersChanged) {
         // Toggling an agent fundamentally changes which data sources feed
         // sessions / costs / activity / usage. The QueryClient runs with
         // `refetchOnMount: false` (see main.tsx), so plain `invalidateQueries`
@@ -753,7 +755,7 @@ function AgentsCategory({ s, update, platform }: { s: Settings; update: Update; 
 
       <SettingsSection
         title="Project folders"
-        caption="LunoPeak looks for git repos inside these folders. Exclude a folder inside one to skip the repos in it."
+        caption="LunoPeak looks for git repos inside these folders. Exclude a folder inside one to leave out its repos, sessions and spend."
       >
         {s.scanDirs.length === 0 ? (
           <SettingBlock keywords="project folders scan directories repos">
@@ -785,7 +787,7 @@ function AgentsCategory({ s, update, platform }: { s: Settings; update: Update; 
                     key={x}
                     className="pl-12"
                     label={<span className="font-mono text-[12.5px]">{relativeTo(x, path)}</span>}
-                    hint="Skipped. Repos in here aren't listed."
+                    hint="Skipped. Its repos, sessions and spend aren't counted."
                     keywords={`${x} exclude excluded skip folder`}
                     control={
                       <Button variant="ghost" onClick={() => includeAgain(x)}>
