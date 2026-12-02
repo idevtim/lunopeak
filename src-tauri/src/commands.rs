@@ -1878,6 +1878,7 @@ pub async fn get_setup_overview(
 ) -> Result<SetupOverview, String> {
     let codex_on = codex_enabled(&app, settings_cache.inner());
     let cursor_on = cursor_enabled(&app, settings_cache.inner());
+    let src = sources(&app, settings_cache.inner());
     let settings_cache = settings_cache.inner().clone();
     let repo_cache = repo_cache.inner().clone();
     blocking(move || {
@@ -1889,6 +1890,12 @@ pub async fn get_setup_overview(
         if cursor_on {
             mcp_servers.extend(scanners::install::cursor_mcp_servers());
         }
+        if src.copilot {
+            mcp_servers.extend(scanners::install::copilot_mcp_servers());
+        }
+        if src.antigravity {
+            mcp_servers.extend(scanners::install::antigravity_mcp_servers());
+        }
         mcp_servers.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(SetupOverview {
             claude: scanners::install::claude_config(),
@@ -1897,6 +1904,7 @@ pub async fn get_setup_overview(
             mcp_servers,
             plugins: scanners::install::plugins(),
             repos: scanners::config::setup_for(&repos),
+            others: scanners::install::other_agent_cards(src.copilot, src.grok, src.antigravity),
         })
     })
     .await

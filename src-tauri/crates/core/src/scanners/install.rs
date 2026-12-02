@@ -2,7 +2,8 @@
 //! config dirs, MCP servers, and installed Claude plugins.
 
 use crate::models::{
-    ClaudeConfig, CodexConfig, CursorConfig, InstalledAgents, McpServerEntry, PluginEntry,
+    AgentSetupCard, ClaudeConfig, CodexConfig, CursorConfig, InstalledAgents, McpServerEntry, PluginEntry,
+    SetupRow,
 };
 use serde_json::Value;
 use std::fs;
@@ -403,5 +404,135 @@ pub fn plugins() -> Vec<PluginEntry> {
         });
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+// ── Copilot, Grok Build CLI, Antigravity ───────────────────────────────
+
+/// MCP servers from a `{"mcpServers": {...}}` file, tagged with `scope`.
+fn json_mcp_servers(path: &std::path::Path, scope: &str) -> Vec<McpServerEntry> {
+    let Some(json) = fs::read_to_string(path).ok().and_then(|r| serde_json::from_str::<Value>(&r).ok()) else {
+        return Vec::new();
+    };
+    json.get("mcpServers")
+        .and_then(Value::as_object)
+        .map(|servers| {
+            servers
+                .iter()
+                .map(|(name, cfg)| build_mcp_entry(name.clone(), scope.into(), None, cfg))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// `~/.copilot/mcp-config.json`, shared by the Copilot CLI and app.
+pub fn copilot_mcp_servers() -> Vec<McpServerEntry> {
+    dirs::home_dir()
+        .map(|h| json_mcp_servers(&h.join(".copilot").join("mcp-config.json"), "copilot"))
+        .unwrap_or_default()
+}
+
+/// Antigravity's `mcp_config.json`, in the shared config folder and each
+/// app's own (often the same servers twice).
+pub fn antigravity_mcp_servers() -> Vec<McpServerEntry> {
+    let Some(gemini) = dirs::home_dir().map(|h| h.join(".gemini")) else { return Vec::new() };
+    let mut seen = std::collections::HashSet::new();
+    ["config", "antigravity", "antigravity-cli", "antigravity-ide"]
+        .iter()
+        .flat_map(|d| json_mcp_servers(&gemini.join(d).join("mcp_config.json"), "antigravity"))
+        .filter(|e| seen.insert(e.name.clone()))
+        .collect()
+}
+
+fn count_entries(dir: &std::path::Path, keep: impl Fn(&std::path::Path) -> bool) -> usize {
+    fs::read_dir(dir)
+        .map(|d| d.flatten().filter(|e| keep(&e.path())).count())
+        .unwrap_or(0)
+}
+
+fn is_dir(p: &std::path::Path) -> bool {
+    p.is_dir()
+}
+
+fn row(label: &str, value: impl Into<String>) -> SetupRow {
+    SetupRow { label: label.into(), value: value.into() }
+}
+
+fn count_label(n: usize, one: &str, many: &str) -> String {
+    match n {
+        0 => "None".into(),
+        1 => format!("1 {one}"),
+        n => format!("{n} {many}"),
+    }
+}
+
+/// Setup cards for the installed ones among Copilot, Grok Build CLI and
+/// Antigravity, honoring which are switched on.
+pub fn other_agent_cards(copilot: bool, grok: bool, antigravity: bool) -> Vec<AgentSetupCard> {
+    let Some(home) = dirs::home_dir() else { return Vec::new() };
+    let installed = installed_agents();
+    let mut out = Vec::new();
+    if copilot && installed.copilot {
+        let root = home.join(".copilot");
+        let json = |p: &std::path::Path| p.extension().is_some_and(|e| e == "json");
+        out.push(AgentSetupCard {
+            agent: "copilot".into(),
+            path: root.to_string_lossy().into_owned(),
+            rows: vec![
+                row("Skills", count_label(count_entries(&root.join("skills"), is_dir), "skill", "skills")),
+                row("Custom agents", count_label(count_entries(&root.join("agents"), |p| p.is_file()), "agent", "agents")),
+                row("Hooks", count_label(count_entries(&root.join("hooks"), json), "hook file", "hook files")),
+                row("Connected tools", copilot_mcp_servers().len().to_string()),
+            ],
+        });
+    }
+    if grok && installed.grok {
+        let root = home.join(".grok");
+        let version = fs::read_to_string(root.join("agent-host-version.json"))
+            .ok()
+            .and_then(|r| serde_json::from_str::<Value>(&r).ok())
+            .and_then(|v| v.get("version").and_then(Value::as_str).map(str::to_string));
+        // The model the newest session ran.
+        let model = fs::read_dir(root.join("agent-host").join("sessions"))
+            .ok()
+            .and_then(|d| {
+                d.flatten()
+                    .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+                    .max_by_key(|(m, _)| *m)
+            })
+            .and_then(|(_, p)| fs::read_to_string(p.join("grok-session-model")).ok())
+            .map(|m| m.trim().to_string())
+            .filter(|m| !m.is_empty());
+        let skills = count_entries(&root.join("skills"), is_dir) + count_entries(&root.join("managed-skills"), is_dir);
+        out.push(AgentSetupCard {
+            agent: "grok".into(),
+            path: root.join("config.toml").to_string_lossy().into_owned(),
+            rows: vec![
+                row("Version", version.unwrap_or_else(|| "Unknown".into())),
+                row("Model", model.unwrap_or_else(|| "Default".into())),
+                row("Skills", count_label(skills, "skill", "skills")),
+            ],
+        });
+    }
+    if antigravity && installed.antigravity {
+        let gemini = home.join(".gemini");
+        let skills = count_entries(&gemini.join("skills"), is_dir)
+            + count_entries(&gemini.join("antigravity").join("skills"), is_dir);
+        let trusted = fs::read_to_string(gemini.join("antigravity-cli").join("settings.json"))
+            .ok()
+            .and_then(|r| serde_json::from_str::<Value>(&r).ok())
+            .and_then(|v| v.get("trustedWorkspaces").and_then(Value::as_array).map(Vec::len))
+            .unwrap_or(0);
+        let config = gemini.join("config").join("config.json");
+        out.push(AgentSetupCard {
+            agent: "antigravity".into(),
+            path: if config.is_file() { config } else { gemini }.to_string_lossy().into_owned(),
+            rows: vec![
+                row("Skills", count_label(skills, "skill", "skills")),
+                row("Trusted folders", count_label(trusted, "folder", "folders")),
+                row("Connected tools", antigravity_mcp_servers().len().to_string()),
+            ],
+        });
+    }
     out
 }

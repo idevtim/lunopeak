@@ -1172,6 +1172,12 @@ pub struct RepoSetup {
     pub has_agents_md: bool,
     /// `.cursor/rules/` or a legacy `.cursorrules` file.
     pub has_cursor_rules: bool,
+    /// `.github/copilot-instructions.md` (Copilot).
+    #[serde(default)]
+    pub has_copilot_instructions: bool,
+    /// `GEMINI.md` (Antigravity).
+    #[serde(default)]
+    pub has_gemini_md: bool,
     /// Project-scoped MCP config: `.mcp.json` or `.cursor/mcp.json`.
     pub has_mcp: bool,
 }
@@ -1709,6 +1715,29 @@ pub struct SetupOverview {
     pub mcp_servers: Vec<McpServerEntry>,
     pub plugins: Vec<PluginEntry>,
     pub repos: Vec<RepoSetup>,
+    /// Summary cards for Copilot, Grok Build CLI and Antigravity, whose
+    /// settings are spread over several files.
+    #[serde(default)]
+    pub others: Vec<AgentSetupCard>,
+}
+
+/// One agent's setup at a glance: where it keeps its settings and a few
+/// counted facts.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentSetupCard {
+    /// `agents::Agent` id.
+    pub agent: String,
+    /// The file or folder "Open" shows.
+    pub path: String,
+    pub rows: Vec<SetupRow>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupRow {
+    pub label: String,
+    pub value: String,
 }
 
 // ── Repos overview (rich list with last commit, sparkline, skill count) ─

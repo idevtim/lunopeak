@@ -767,6 +767,10 @@ export interface RepoSetup {
   hasCursorRules: boolean;
   /** `.mcp.json` or `.cursor/mcp.json`. */
   hasMcp: boolean;
+  /** `.github/copilot-instructions.md` (Copilot). */
+  hasCopilotInstructions?: boolean;
+  /** `GEMINI.md` (Antigravity). */
+  hasGeminiMd?: boolean;
 }
 
 export interface ListeningPort {
@@ -1153,6 +1157,14 @@ export interface PluginEntry {
   enabled: boolean;
 }
 
+/** One agent's setup at a glance (Copilot, Grok Build CLI, Antigravity). */
+export interface AgentSetupCard {
+  agent: LiveAgent;
+  /** The file or folder "Open" shows. */
+  path: string;
+  rows: { label: string; value: string }[];
+}
+
 export interface SetupOverview {
   claude: ClaudeConfig | null;
   codex: CodexConfig | null;
@@ -1160,6 +1172,8 @@ export interface SetupOverview {
   mcpServers: McpServerEntry[];
   plugins: PluginEntry[];
   repos: RepoSetup[];
+  /** Summary cards for Copilot, Grok Build CLI and Antigravity. */
+  others?: AgentSetupCard[];
 }
 
 export interface RepoOverviewEntry {

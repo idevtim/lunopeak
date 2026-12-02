@@ -1005,6 +1005,8 @@ pub fn setup_for(repos: &[(String, String)]) -> Vec<RepoSetup> {
             completeness,
             has_agents_md: p.join("AGENTS.md").is_file(),
             has_cursor_rules: p.join(".cursor").join("rules").is_dir() || p.join(".cursorrules").is_file(),
+            has_copilot_instructions: p.join(".github").join("copilot-instructions.md").is_file(),
+            has_gemini_md: p.join("GEMINI.md").is_file(),
             has_mcp: p.join(".mcp.json").is_file() || p.join(".cursor").join("mcp.json").is_file(),
         });
     }

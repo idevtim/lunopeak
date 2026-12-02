@@ -1005,6 +1005,36 @@ export const setupOverview: SetupOverview = {
     { name: "figma",           marketplace: "anthropic-builtin", version: "0.6.0", enabled: false },
   ],
   repos: setupRepos,
+  others: [
+    {
+      agent: "copilot",
+      path: "/Users/timothy/.copilot",
+      rows: [
+        { label: "Skills", value: "4 skills" },
+        { label: "Custom agents", value: "None" },
+        { label: "Hooks", value: "1 hook file" },
+        { label: "Connected tools", value: "2" },
+      ],
+    },
+    {
+      agent: "grok",
+      path: "/Users/timothy/.grok/config.toml",
+      rows: [
+        { label: "Version", value: "2.0.6" },
+        { label: "Model", value: "grok-4.7" },
+        { label: "Skills", value: "2 skills" },
+      ],
+    },
+    {
+      agent: "antigravity",
+      path: "/Users/timothy/.gemini/config/config.json",
+      rows: [
+        { label: "Skills", value: "12 skills" },
+        { label: "Trusted folders", value: "3 folders" },
+        { label: "Connected tools", value: "2" },
+      ],
+    },
+  ],
 };
 
 // ---- Misc per-repo lists ---------------------------------------------

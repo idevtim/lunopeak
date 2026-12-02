@@ -1,3 +1,4 @@
+import { agentInfo } from "@/lib/agents";
 import { useMemo, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bot, Check } from "lucide-react";
@@ -21,9 +22,9 @@ import {
   modelLabel,
   permissionModeLabel,
 } from "@/views/_shared/agentLabels";
-import type { McpServerEntry, PluginEntry, RepoSetup, SetupOverview } from "@/types/api";
+import type { LiveAgent, McpServerEntry, PluginEntry, RepoSetup, SetupOverview } from "@/types/api";
 
-type AgentName = "Claude" | "Codex" | "Cursor";
+type AgentName = "Claude" | "Codex" | "Grok Build" | "Copilot" | "Antigravity";
 
 export function SetupView() {
   const overview = useQuery(queries.setupOverview);
@@ -82,7 +83,7 @@ export function SetupView() {
         <EmptyState
           icon={Bot}
           title="No agents found on this Mac"
-          body="Install Claude Code, Codex or Cursor, then come back. LunoPeak checks ~/.claude, ~/.codex and ~/.cursor."
+          body="Install Claude Code, Codex, Copilot, Grok Build or Antigravity, then come back. LunoPeak checks ~/.claude, ~/.codex, ~/.copilot, ~/.cursor, ~/.grok and ~/.gemini."
           primary={{ label: "Check again", onClick: () => void checkAgain() }}
         />
       </Page>
@@ -224,7 +225,7 @@ function AgentCards({
 }) {
   const { claude, codex, cursor, plugins, mcpServers } = data;
   const showClaude = Boolean(claude) || (installed?.claudeCode ?? false);
-  const cursorTools = mcpServers.filter((s) => agentForScope(s.scope) === "Cursor").length;
+  const cursorTools = mcpServers.filter((s) => agentForScope(s.scope) === "Grok Build").length;
 
   const cards: ReactNode[] = [];
   if (showClaude) {
@@ -276,7 +277,7 @@ function AgentCards({
       <AgentCard
         key="cursor"
         provider="cursor"
-        name="Cursor"
+        name="Grok Build"
         path={cursor.path}
         rows={[
           { label: "Projects", value: cursor.projectCount.toLocaleString() },
@@ -288,15 +289,22 @@ function AgentCards({
       />,
     );
   }
+  for (const o of data.others ?? []) {
+    cards.push(
+      <AgentCard
+        key={o.agent}
+        provider={o.agent}
+        name={agentInfo(o.agent).label}
+        path={o.path}
+        rows={o.rows}
+        openLabel={o.path.endsWith(".json") || o.path.endsWith(".toml") ? "Open settings file" : "Open settings folder"}
+        onOpen={() => onOpen(o.path)}
+      />,
+    );
+  }
   if (cards.length === 0) return null;
   return <div className="grid grid-cols-1 gap-3 md:grid-cols-3">{cards}</div>;
 }
-
-const AGENT_TILE: Record<"claude" | "codex" | "cursor", string> = {
-  claude: "bg-amber-600/[0.12] text-amber-600 dark:text-amber-400",
-  codex: "bg-emerald-600/[0.12] text-emerald-600 dark:text-emerald-400",
-  cursor: "bg-sky-600/[0.12] text-sky-600 dark:text-sky-400",
-};
 
 function AgentCard({
   provider,
@@ -306,7 +314,7 @@ function AgentCard({
   openLabel = "Open settings file",
   onOpen,
 }: {
-  provider: "claude" | "codex" | "cursor";
+  provider: LiveAgent;
   name: string;
   path: string;
   rows: KV[];
@@ -316,8 +324,14 @@ function AgentCard({
   return (
     <Card className="flex flex-col gap-3 px-[18px] pb-4 pt-3.5">
       <div className="flex items-center gap-2.5">
-        <span className={cn("flex size-7 shrink-0 items-center justify-center rounded-lg", AGENT_TILE[provider])}>
-          <ProviderIcon provider={provider} size={14} />
+        <span
+          className={cn(
+            "flex size-7 shrink-0 items-center justify-center rounded-lg",
+            agentInfo(provider).accent.chip,
+            agentInfo(provider).accent.text,
+          )}
+        >
+          <ProviderIcon provider={agentInfo(provider).icon} size={14} />
         </span>
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{name}</span>
@@ -363,7 +377,9 @@ function tildify(path: string): string {
 
 function agentForScope(scope: string): AgentName {
   if (scope === "codex") return "Codex";
-  if (scope === "cursor" || scope.startsWith("cursor:")) return "Cursor";
+  if (scope === "cursor" || scope.startsWith("cursor:")) return "Grok Build";
+  if (scope === "copilot") return "Copilot";
+  if (scope === "antigravity") return "Antigravity";
   return "Claude";
 }
 
@@ -390,7 +406,7 @@ function groupMcp(servers: McpServerEntry[]): McpGroup[] {
     if (agent === "Claude" && s.projectPath) g.projects.push(s.scope);
     else g.global = true;
   }
-  const order: AgentName[] = ["Claude", "Codex", "Cursor"];
+  const order: AgentName[] = ["Claude", "Codex", "Grok Build", "Copilot", "Antigravity"];
   for (const g of byName.values()) g.agents.sort((a, b) => order.indexOf(a) - order.indexOf(b));
   return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -482,7 +498,7 @@ function PluginsCard({ plugins }: { plugins: PluginEntry[] }) {
 
 // ── Each repo ────────────────────────────────────────────────────────────
 
-const REPO_COLS = "grid grid-cols-[minmax(0,1fr)_76px_76px_76px_44px] gap-x-2";
+const REPO_COLS = "grid grid-cols-[minmax(0,1fr)_76px_76px_76px_64px_76px_44px] gap-x-2";
 
 function RepoChecksCard({ repos, servers }: { repos: RepoSetup[]; servers: McpServerEntry[] }) {
   const sorted = useMemo(
@@ -508,6 +524,8 @@ function RepoChecksCard({ repos, servers }: { repos: RepoSetup[]; servers: McpSe
             <span className="text-center">CLAUDE.md</span>
             <span className="text-center">AGENTS.md</span>
             <span className="text-center">Cursor rules</span>
+            <span className="text-center" title=".github/copilot-instructions.md">Copilot</span>
+            <span className="text-center">GEMINI.md</span>
             <span className="text-center">MCP</span>
           </div>
           {sorted.map((r, i) => (
@@ -525,6 +543,8 @@ function RepoChecksCard({ repos, servers }: { repos: RepoSetup[]; servers: McpSe
               <CheckCell ok={r.hasClaudeMd} label="CLAUDE.md" />
               <CheckCell ok={r.hasAgentsMd} label="AGENTS.md" />
               <CheckCell ok={r.hasCursorRules} label="Cursor rules" />
+              <CheckCell ok={!!r.hasCopilotInstructions} label="Copilot instructions" />
+              <CheckCell ok={!!r.hasGeminiMd} label="GEMINI.md" />
               <CheckCell ok={r.hasMcp || claudeMcpPaths.has(r.repoPath)} label="MCP" />
             </div>
           ))}
