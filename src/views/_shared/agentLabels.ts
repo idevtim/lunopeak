@@ -1,23 +1,19 @@
+import { modelName } from "@/lib/modelNames";
+
 /**
  * Plain-language labels for raw agent config values (model ids, permission
  * modes, approval policies). The raw value is still shown small and mono
  * next to these — this is the "plain words first" half.
  */
 
-/** "opus" → "Opus", "claude-sonnet-4-5" → "Sonnet", "gpt-5-codex" → "GPT-5 Codex". */
+/** "opus" → "Opus", "claude-sonnet-4-5" → "Sonnet 4.5", "gpt-5-codex" → "GPT-5 Codex". */
 export function modelLabel(raw: string | null | undefined): string | null {
   if (!raw) return null;
   const m = raw.trim().toLowerCase();
   if (m === "inherit") return "Same model as main agent";
   if (m === "default") return "Default";
   if (m === "opusplan") return "Opus for planning, then Sonnet";
-  const family = /(opus|sonnet|haiku)/.exec(m)?.[1];
-  if (family) return family[0].toUpperCase() + family.slice(1);
-  if (m.startsWith("gpt-")) {
-    const [ver, ...rest] = m.slice(4).split("-");
-    return ["GPT-" + ver, ...rest.map(cap)].join(" ");
-  }
-  return raw;
+  return modelName(raw);
 }
 
 /** Claude Code `permissions.defaultMode`. */

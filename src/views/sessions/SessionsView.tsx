@@ -17,7 +17,8 @@ import { formatUsd, plural } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Session } from "@/types/api";
 import { SessionsSkeleton } from "./SessionsSkeleton";
-import { dayLabel, friendlyModel, sessionMeta, sessionTitle, shortDuration } from "./sessionFormat";
+import { modelFamily } from "@/lib/modelNames";
+import { dayLabel, sessionMeta, sessionTitle, shortDuration } from "./sessionFormat";
 
 type Range = "7" | "30" | "all";
 
@@ -506,7 +507,7 @@ function ModelsShare({ sessions }: { sessions: Session[] }) {
     for (const s of sessions) {
       if (!s.model) continue;
       // Collapse versions so the bar stays readable: "Opus 4.7" → "Opus".
-      const family = friendlyModel(s.model).split(" ")[0];
+      const family = modelFamily(s.model);
       counts.set(family, (counts.get(family) ?? 0) + 1);
     }
     const total = [...counts.values()].reduce((a, b) => a + b, 0);

@@ -1,34 +1,8 @@
+import { modelName } from "@/lib/modelNames";
 import type { Session, SessionDetail, SessionEvent } from "@/types/api";
 
-/** "claude-opus-4-7-20250101" → "Opus 4.7". Falls back to the raw id. */
-export function friendlyModel(model: string): string {
-  const m = model.toLowerCase();
-  if (/fable-?5[-.]2/.test(m)) return "Fable 5.2";
-  if (/fable-?5[-.]1/.test(m)) return "Fable 5.1";
-  if (/fable-?5/.test(m)) return "Fable 5";
-  if (/fable/.test(m)) return "Fable";
-  if (/mythos-?5[-.]2/.test(m)) return "Mythos 5.2";
-  if (/mythos-?5[-.]1/.test(m)) return "Mythos 5.1";
-  if (/mythos-?5/.test(m)) return "Mythos 5";
-  if (/mythos/.test(m)) return "Mythos";
-  if (/opus-?5[-.]5/.test(m)) return "Opus 5.5";
-  if (/opus-?5/.test(m)) return "Opus 5";
-  if (/opus-?4-?8/.test(m)) return "Opus 4.8";
-  if (/opus-?4-?7/.test(m)) return "Opus 4.7";
-  if (/opus-?4-?6/.test(m)) return "Opus 4.6";
-  if (/opus-?4-?5/.test(m)) return "Opus 4.5";
-  if (/opus/.test(m)) return "Opus";
-  if (/sonnet-?5[-.]5/.test(m)) return "Sonnet 5.5";
-  if (/sonnet-?5/.test(m)) return "Sonnet 5";
-  if (/sonnet-?4-?7/.test(m)) return "Sonnet 4.7";
-  if (/sonnet-?4-?6/.test(m)) return "Sonnet 4.6";
-  if (/sonnet-?4-?5/.test(m)) return "Sonnet 4.5";
-  if (/sonnet/.test(m)) return "Sonnet";
-  if (/haiku-?5[-.]5/.test(m)) return "Haiku 5.5";
-  if (/haiku-?4-?5/.test(m)) return "Haiku 4.5";
-  if (/haiku/.test(m)) return "Haiku";
-  return model;
-}
+/** "claude-opus-4-7-20250101" → "Opus 4.7", "grok-4.7" → "Grok 4.7". */
+export const friendlyModel = modelName;
 
 /** A session's display title: the first line of its opening prompt. */
 export function sessionTitle(s: Pick<Session, "firstPrompt">): string {

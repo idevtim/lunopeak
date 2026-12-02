@@ -1,3 +1,4 @@
+import { modelName } from "@/lib/modelNames";
 import { agentInfo } from "@/lib/agents";
 import { formatCount } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -72,8 +73,7 @@ export function contextFolder(ctx: LiveContext): string | null {
   return ctx.cwd?.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || null;
 }
 
-/** `claude-opus-5-5-20260901` → `opus-5-5`. Other vendors pass through. */
+/** `claude-opus-5-5-20260901` → "Opus 5.5", `grok-4.7` → "Grok 4.7". */
 export function shortModel(model: string | null): string | null {
-  if (!model) return null;
-  return model.replace(/^claude-/, "").replace(/-\d{8}$/, "");
+  return model ? modelName(model) : null;
 }
