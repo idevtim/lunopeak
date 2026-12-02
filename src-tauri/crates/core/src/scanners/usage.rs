@@ -62,9 +62,9 @@ pub fn collect(agents: &AgentSources, force: bool) -> UsageLimits {
         // want that firing unprompted just because Cursor is installed. It also
         // requires `cursor` itself: the Settings switch greys out when Cursor is
         // off but keeps its stored value, so honor both here.
-        // `grok usage` asks xAI through the CLI's sign-in, so it waits on
-        // Grok Build being switched on too.
-        let cursor = scope.spawn(|| cursor_usage(agents.cursor && agents.cursor_web, agents.cursor));
+        // `grok usage` asks xAI through the Grok Build CLI's sign-in, so it
+        // waits on the CLI's switch, and on the app's, whose row it fills.
+        let cursor = scope.spawn(|| cursor_usage(agents.cursor && agents.cursor_web, agents.cursor && agents.grok));
         // Through the user's own `gh` login, like the PR views.
         // Only for Copilot users: the toggle defaults on for everyone.
         let copilot = scope.spawn(|| {

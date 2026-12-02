@@ -738,7 +738,7 @@ function AgentsCategory({ s, update, platform }: { s: Settings; update: Update; 
           <SettingRow
             className="pl-12"
             label="Read plan limits from Antigravity"
-            hint="Asks the agy CLI, through your own Antigravity sign-in. Without agy, asks the Antigravity app while it's open."
+            hint="Asks the agy CLI, through your own Antigravity sign-in. If agy can't answer, asks the Antigravity app while it's open."
             keywords="antigravity plan limits quota weekly gemini"
             dimmed={!s.agents.antigravity}
             control={

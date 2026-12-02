@@ -15,7 +15,10 @@ pub fn canonical(name: &str) -> String {
         "edit" | "strreplace" | "strreplaceeditor" | "applypatch" | "searchreplace" | "replacefilecontent"
         | "multireplacefilecontent" | "editfile" => "Edit",
         "create" | "write" | "writefile" | "writetofile" => "Write",
-        "grep" | "rg" | "grepsearch" | "codebasesearch" => "Grep",
+        "grep" | "rg" | "grepsearch" => "Grep",
+        // A plain-English question, not a pattern: its own name, so node
+        // redaction drops it like any free-text summary.
+        "codebasesearch" | "semanticsearch" => "CodebaseSearch",
         "glob" | "find" | "listdir" | "findbyname" | "filesearch" => "Glob",
         "webfetch" | "fetch" | "readurlcontent" => "WebFetch",
         "websearch" | "searchweb" => "WebSearch",
@@ -114,6 +117,13 @@ pub fn clip(text: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::{canonical, summarize};
+
+    #[test]
+    fn codebase_search_is_not_a_pattern() {
+        // A question in plain English: not Grep, whose summaries are shared.
+        assert_eq!(canonical("codebase_search"), "CodebaseSearch");
+        assert_eq!(canonical("grep_search"), "Grep");
+    }
 
     #[test]
     fn summarizes_whatever_the_args_are_called() {
