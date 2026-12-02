@@ -67,7 +67,15 @@ export function SetupView() {
 
   const data = overview.data;
   const hasClaude = installed?.claudeCode ?? true;
-  if (installed && !installed.claudeCode && !installed.codex && !installed.cursor) {
+  if (
+    installed &&
+    !installed.claudeCode &&
+    !installed.codex &&
+    !installed.cursor &&
+    !installed.copilot &&
+    !installed.grok &&
+    !installed.antigravity
+  ) {
     return (
       <Page>
         {header()}

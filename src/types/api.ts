@@ -672,8 +672,9 @@ export interface ClaudeMdEntry {
   topics: string[];
   /** Full file content. CLAUDE.md is generally small. */
   body: string;
-  /** CLAUDE.md, AGENTS.md, or one of Claude's auto-saved memory notes. */
-  kind: "claude-md" | "agents-md" | "memory";
+  /** CLAUDE.md, AGENTS.md, Copilot's copilot-instructions.md, GEMINI.md
+   *  (Antigravity), or one of Claude's auto-saved memory notes. */
+  kind: "claude-md" | "agents-md" | "copilot-md" | "gemini-md" | "memory";
   /** Frontmatter `description` (auto-memory notes carry one). */
   description: string | null;
   /** File mtime, epoch ms. */
@@ -690,6 +691,9 @@ export interface ConfigArtifact {
   path: string;
   /** Plugin artifacts carry the plugin's short name in `repoName` and no `repoPath`. */
   scope: "global" | "repo" | "plugin";
+  /** The agent that reads it, or "shared" for the cross-agent `.agents`
+   *  folders. Absent means Claude Code. */
+  agent?: LiveAgent | "shared" | null;
 }
 
 export interface HookEntry {
@@ -701,6 +705,8 @@ export interface HookEntry {
   scope: "global" | "repo";
   /** Absolute path of the settings.json that declared this hook. */
   sourcePath: string | null;
+  /** The agent that runs it. Absent means Claude Code. */
+  agent?: LiveAgent | null;
 }
 
 export type Severity = "info" | "warn" | "error";

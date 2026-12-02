@@ -1063,6 +1063,10 @@ pub struct ConfigArtifact {
     /// "global" | "repo" | "plugin". Plugin artifacts carry the plugin's
     /// short name in `repo_name` and no `repo_path`.
     pub scope: String,
+    /// The agent that reads it (`agents::Agent` id), or "shared" for the
+    /// cross-agent `~/.agents` folders. Absent means Claude Code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1078,6 +1082,9 @@ pub struct HookEntry {
     /// lets the UI open it directly in an editor.
     #[serde(default)]
     pub source_path: Option<String>,
+    /// The agent that runs it (`agents::Agent` id); absent means Claude Code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]

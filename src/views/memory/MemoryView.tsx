@@ -23,7 +23,29 @@ interface Group {
   entries: ClaudeMdEntry[];
 }
 
-const KIND_ORDER: Record<ClaudeMdEntry["kind"], number> = { "claude-md": 0, "agents-md": 1, memory: 2 };
+const KIND_ORDER: Record<ClaudeMdEntry["kind"], number> = {
+  "claude-md": 0,
+  "agents-md": 1,
+  "copilot-md": 2,
+  "gemini-md": 3,
+  memory: 4,
+};
+
+/** Where each kind lives when it applies to every project. */
+const GLOBAL_PATH: Record<Exclude<ClaudeMdEntry["kind"], "memory">, string> = {
+  "claude-md": "~/.claude/CLAUDE.md",
+  "agents-md": "~/.codex/AGENTS.md",
+  "copilot-md": "~/.copilot/copilot-instructions.md",
+  "gemini-md": "~/.gemini/GEMINI.md",
+};
+
+/** Which agents read each kind. */
+const READERS: Record<Exclude<ClaudeMdEntry["kind"], "memory">, string> = {
+  "claude-md": "Claude",
+  "agents-md": "Codex, Copilot, Grok Build and Antigravity",
+  "copilot-md": "Copilot",
+  "gemini-md": "Antigravity",
+};
 
 export function MemoryView() {
   const [filter, setFilter] = useState("");
@@ -57,10 +79,10 @@ export function MemoryView() {
     return (
       <Page>
         <PageHeader title="Memory" />
-        {installed && !installed.claudeCode && !installed.codex ? (
+        {installed && !installed.claudeCode && !installed.codex && !installed.copilot && !installed.grok && !installed.antigravity ? (
           <ClaudeOnlyEmpty
             feature="memory"
-            description="LunoPeak reads CLAUDE.md and AGENTS.md instruction files. Cursor doesn't have an equivalent today."
+            description="LunoPeak reads CLAUDE.md, AGENTS.md, GEMINI.md and Copilot's instruction files. Grok Build's desktop app keeps its rules in .cursor/rules instead."
           />
         ) : (
           <EmptyState
@@ -179,7 +201,8 @@ function basename(path: string): string {
 
 function fileLabel(e: ClaudeMdEntry): string {
   if (e.kind === "memory") return `memory/${basename(e.path)}`;
-  if (e.scope === "global") return e.kind === "agents-md" ? "~/.codex/AGENTS.md" : "~/.claude/CLAUDE.md";
+  if (e.scope === "global") return GLOBAL_PATH[e.kind];
+  if (e.kind === "copilot-md") return ".github/copilot-instructions.md";
   return basename(e.path);
 }
 
@@ -190,21 +213,20 @@ function describe(e: ClaudeMdEntry, all: ClaudeMdEntry[]): string {
     return basename(e.path) === "MEMORY.md" ? "Index of the notes Claude saved" : "A note Claude saved";
   }
   if (e.scope === "global") {
-    return e.kind === "agents-md" ? "Your personal rules for Codex" : "Your personal rules for every project";
+    return e.kind === "claude-md" ? "Your personal rules for every project" : `Your personal rules for ${READERS[e.kind]}`;
   }
   if (e.kind === "agents-md") {
     const twin = all.find((o) => o.kind === "claude-md" && o.repoPath === e.repoPath);
     if (twin && twin.body.trim() === e.body.trim()) return "Same rules as CLAUDE.md, for Codex";
   }
   if (e.topics.length > 0) return e.topics.slice(0, 4).join(", ");
-  return e.kind === "agents-md" ? "Project instructions for Codex" : "Project instructions for Claude";
+  return `Project instructions for ${READERS[e.kind]}`;
 }
 
 function readBy(e: ClaudeMdEntry): string {
   const where = e.scope === "global" ? "every project" : (e.repoName ?? "this project");
   if (e.kind === "memory") return `Notes Claude saved while working in ${where}`;
-  if (e.kind === "agents-md") return `Read by Codex and Cursor in ${where}`;
-  return `Read by Claude in ${where}`;
+  return `Read by ${READERS[e.kind]} in ${where}`;
 }
 
 function fileMeta(e: ClaudeMdEntry): string {
