@@ -284,6 +284,10 @@ impl Default for SidebarPrefs {
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub scan_dirs: Vec<String>,
+    /// Folders inside `scan_dirs` whose repos are skipped (absolute paths),
+    /// e.g. an archive folder inside a master `~/Sites`.
+    #[serde(default)]
+    pub exclude_dirs: Vec<String>,
     pub api_keys: ApiKeys,
     pub default_model: String,
     pub theme: String,
@@ -382,6 +386,7 @@ impl Default for Settings {
         }
         Self {
             scan_dirs,
+            exclude_dirs: Vec::new(),
             api_keys: ApiKeys::default(),
             default_model: "claude-opus-4-8".into(),
             theme: "system".into(),

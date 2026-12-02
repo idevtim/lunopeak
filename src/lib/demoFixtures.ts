@@ -1528,6 +1528,7 @@ export const usageLimits: UsageLimits = {
 
 export const settingsFixture: Settings = {
   scanDirs: [CODE, `${HOME}/Work`],
+  excludeDirs: [`${CODE}/archive`],
   // Demo placeholder — opaque key so AssistantView renders the chat UI
   // (the gate just checks for non-null; calls never fire in demo mode).
   apiKeys: { anthropic: "sk-ant-demo-key-screenshots", openai: null, gemini: null, xai: null },

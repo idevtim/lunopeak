@@ -23,11 +23,15 @@ const SKIP_DIRS: &[&str] = &[
 ];
 
 /// Scan the given roots for git repositories. Returns a flat list.
-pub fn scan_roots(roots: &[String]) -> Result<Vec<Repo>> {
+/// Every git repo under `roots`, skipping anything inside `exclude`.
+pub fn scan_roots(roots: &[String], exclude: &[String]) -> Result<Vec<Repo>> {
+    let excluded: Vec<PathBuf> = exclude.iter().map(PathBuf::from).collect();
+    // Component-wise, so excluding `Sites/old` leaves `Sites/older` alone.
+    let is_excluded = |p: &Path| excluded.iter().any(|x| p.starts_with(x));
     let mut repo_paths = Vec::new();
     for root in roots {
         let root_path = PathBuf::from(root);
-        if !root_path.is_dir() {
+        if !root_path.is_dir() || is_excluded(&root_path) {
             continue;
         }
         for entry in WalkDir::new(&root_path)
@@ -38,6 +42,9 @@ pub fn scan_roots(roots: &[String]) -> Result<Vec<Repo>> {
                 let name = e.file_name().to_string_lossy();
                 if e.depth() == 0 {
                     return true;
+                }
+                if is_excluded(e.path()) {
+                    return false;
                 }
                 if name.starts_with('.') && name != ".git" {
                     return false;
@@ -512,7 +519,27 @@ pub fn read_branches(repo: &Path) -> Vec<BranchInfo> {
 
 #[cfg(test)]
 mod tests {
-    use super::diff_header_path;
+    use super::{diff_header_path, scan_roots};
+
+    #[test]
+    fn excluded_folders_are_skipped() {
+        let root = tempfile::tempdir().unwrap();
+        for repo in ["app", "old/legacy", "older", "client/site"] {
+            std::fs::create_dir_all(root.path().join(repo).join(".git")).unwrap();
+        }
+        let r = root.path().to_string_lossy().into_owned();
+        let names = |exclude: &[String]| {
+            let mut n: Vec<String> = scan_roots(&[r.clone()], exclude).unwrap().into_iter().map(|x| x.name).collect();
+            n.sort();
+            n
+        };
+        assert_eq!(names(&[]), ["app", "legacy", "older", "site"]);
+        // A folder of repos, and a repo itself; `older` isn't inside `old`.
+        let ex = [format!("{r}/old"), format!("{r}/client/site/")];
+        assert_eq!(names(&ex), ["app", "older"]);
+        // Excluding the whole root finds nothing.
+        assert!(names(&[r.clone()]).is_empty());
+    }
 
     #[test]
     fn diff_header_path_handles_spaces_unicode_and_quotes() {

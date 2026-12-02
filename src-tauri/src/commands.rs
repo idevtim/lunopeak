@@ -127,26 +127,24 @@ struct RepoCacheInner {
     repos: Vec<Repo>,
 }
 
-fn dirs_hash(dirs: &[String]) -> u64 {
+fn dirs_hash(dirs: &[String], exclude: &[String]) -> u64 {
     let mut h = DefaultHasher::new();
-    for d in dirs {
-        d.hash(&mut h);
-    }
+    (dirs, exclude).hash(&mut h);
     h.finish()
 }
 
 impl RepoCache {
     /// Returns the cached scan if still fresh and the dirs match. Otherwise
     /// rescans inside the lock so concurrent callers coalesce on one walk.
-    pub fn get_or_scan(&self, dirs: &[String]) -> Result<Vec<Repo>, String> {
+    pub fn get_or_scan(&self, dirs: &[String], exclude: &[String]) -> Result<Vec<Repo>, String> {
         let mut inner = self.0.lock().unwrap();
-        let h = dirs_hash(dirs);
+        let h = dirs_hash(dirs, exclude);
         if let Some(t) = inner.cached_at {
             if h == inner.dirs_hash && t.elapsed() < REPO_CACHE_TTL {
                 return Ok(inner.repos.clone());
             }
         }
-        let repos = scanners::git::scan_roots(dirs).map_err(|e| e.to_string())?;
+        let repos = scanners::git::scan_roots(dirs, exclude).map_err(|e| e.to_string())?;
         inner.cached_at = Some(Instant::now());
         inner.dirs_hash = h;
         inner.repos = repos.clone();
@@ -237,7 +235,7 @@ fn repo_index(
     repo_cache: &RepoCache,
 ) -> Result<Vec<(String, String)>, String> {
     let s = settings_cache.load(app)?;
-    let repos = repo_cache.get_or_scan(&s.scan_dirs)?;
+    let repos = repo_cache.get_or_scan(&s.scan_dirs, &s.exclude_dirs)?;
     Ok(repos.into_iter().map(|r| (r.name, r.path)).collect())
 }
 
@@ -247,7 +245,7 @@ fn repo_index_with_branch(
     repo_cache: &RepoCache,
 ) -> Result<Vec<(String, String, Option<String>)>, String> {
     let s = settings_cache.load(app)?;
-    let repos = repo_cache.get_or_scan(&s.scan_dirs)?;
+    let repos = repo_cache.get_or_scan(&s.scan_dirs, &s.exclude_dirs)?;
     Ok(repos
         .into_iter()
         .map(|r| (r.name, r.path, r.branch))
@@ -511,7 +509,7 @@ pub async fn scan_repos(
     let repo_cache = repo_cache.inner().clone();
     blocking(move || {
         let s = settings_cache.load(&app)?;
-        repo_cache.get_or_scan(&s.scan_dirs)
+        repo_cache.get_or_scan(&s.scan_dirs, &s.exclude_dirs)
     })
     .await
 }
@@ -534,7 +532,7 @@ pub async fn get_repos_overview(
     let repo_cache = repo_cache.inner().clone();
     blocking(move || {
         let s = settings_cache.load(&app)?;
-        let repos = repo_cache.get_or_scan(&s.scan_dirs)?;
+        let repos = repo_cache.get_or_scan(&s.scan_dirs, &s.exclude_dirs)?;
         let sessions = lunopeak_core::feeds::sessions(src, &caches).unwrap_or_default();
         let by_repo_path: Vec<(String, String)> = repos
             .iter()
@@ -644,7 +642,7 @@ pub async fn get_repo_detail(
     let repo_cache = repo_cache.inner().clone();
     blocking(move || {
         let s = settings_cache.load(&app)?;
-        let repos = repo_cache.get_or_scan(&s.scan_dirs)?;
+        let repos = repo_cache.get_or_scan(&s.scan_dirs, &s.exclude_dirs)?;
         let Some(repo) = repos.iter().find(|r| r.path == path).cloned() else {
             return Ok(None);
         };
@@ -2297,7 +2295,7 @@ pub async fn get_dashboard_summary(
     let repo_cache = repo_cache.inner().clone();
     blocking(move || {
         let s = settings_cache.load(&app)?;
-        let repos = repo_cache.get_or_scan(&s.scan_dirs)?;
+        let repos = repo_cache.get_or_scan(&s.scan_dirs, &s.exclude_dirs)?;
         let src = Sources::from(&s.agents);
         let sessions = all_sessions(src, &caches)?;
         // Same agent gate as everywhere else, so Active Sessions stays

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { open, save } from "@tauri-apps/plugin-dialog";
@@ -659,7 +659,13 @@ function AgentsCategory({ s, update, platform }: { s: Settings; update: Update; 
   };
   const removeFolder = (path: string) => {
     const index = s.scanDirs.indexOf(path);
-    update((cur) => ({ ...cur, scanDirs: cur.scanDirs.filter((d) => d !== path) }));
+    // Its exclusions go with it, and come back with Undo.
+    const skipped = s.excludeDirs.filter((x) => isInside(x, path));
+    update((cur) => ({
+      ...cur,
+      scanDirs: cur.scanDirs.filter((d) => d !== path),
+      excludeDirs: cur.excludeDirs.filter((x) => !isInside(x, path)),
+    }));
     toast.success("Folder removed", path, {
       action: {
         label: "Undo",
@@ -668,11 +674,30 @@ function AgentsCategory({ s, update, platform }: { s: Settings; update: Update; 
             if (cur.scanDirs.includes(path)) return cur;
             const next = [...cur.scanDirs];
             next.splice(Math.min(index, next.length), 0, path);
-            return { ...cur, scanDirs: next };
+            const excludeDirs = [...cur.excludeDirs, ...skipped.filter((x) => !cur.excludeDirs.includes(x))];
+            return { ...cur, scanDirs: next, excludeDirs };
           }),
       },
     });
   };
+
+  const excludeIn = async (root: string) => {
+    if (!isTauri()) {
+      toast.info("Excluding folders needs the desktop app");
+      return;
+    }
+    const selected = await open({ directory: true, multiple: false, defaultPath: root });
+    if (typeof selected !== "string") return;
+    if (!isInside(selected, root)) {
+      toast.warning("Pick a folder inside this one", root);
+      return;
+    }
+    update((cur) =>
+      cur.excludeDirs.includes(selected) ? cur : { ...cur, excludeDirs: [...cur.excludeDirs, selected] },
+    );
+  };
+  const includeAgain = (path: string) =>
+    update((cur) => ({ ...cur, excludeDirs: cur.excludeDirs.filter((x) => x !== path) }));
 
   return (
     <>
@@ -726,7 +751,10 @@ function AgentsCategory({ s, update, platform }: { s: Settings; update: Update; 
         )}
       </SettingsSection>
 
-      <SettingsSection title="Project folders" caption="LunoPeak looks for git repos inside these folders.">
+      <SettingsSection
+        title="Project folders"
+        caption="LunoPeak looks for git repos inside these folders. Exclude a folder inside one to skip the repos in it."
+      >
         {s.scanDirs.length === 0 ? (
           <SettingBlock keywords="project folders scan directories repos">
             <p className="m-0 text-[13px] text-zinc-500 dark:text-zinc-400">
@@ -735,16 +763,38 @@ function AgentsCategory({ s, update, platform }: { s: Settings; update: Update; 
           </SettingBlock>
         ) : (
           s.scanDirs.map((path) => (
-            <SettingRow
-              key={path}
-              label={<span className="font-mono text-[12.5px]">{path}</span>}
-              keywords={`${path} project folder scan directory`}
-              control={
-                <Button variant="ghost" onClick={() => removeFolder(path)}>
-                  Remove
-                </Button>
-              }
-            />
+            <Fragment key={path}>
+              <SettingRow
+                label={<span className="font-mono text-[12.5px]">{path}</span>}
+                keywords={`${path} project folder scan directory exclude`}
+                control={
+                  <div className="flex items-center gap-1">
+                    <Button variant="ghost" onClick={() => void excludeIn(path)}>
+                      Exclude a folder…
+                    </Button>
+                    <Button variant="ghost" onClick={() => removeFolder(path)}>
+                      Remove
+                    </Button>
+                  </div>
+                }
+              />
+              {s.excludeDirs
+                .filter((x) => isInside(x, path))
+                .map((x) => (
+                  <SettingRow
+                    key={x}
+                    className="pl-12"
+                    label={<span className="font-mono text-[12.5px]">{relativeTo(x, path)}</span>}
+                    hint="Skipped. Repos in here aren't listed."
+                    keywords={`${x} exclude excluded skip folder`}
+                    control={
+                      <Button variant="ghost" onClick={() => includeAgain(x)}>
+                        Include
+                      </Button>
+                    }
+                  />
+                ))}
+            </Fragment>
           ))
         )}
         <SettingBlock keywords="add project folder scan directory repos" className="py-2.5">
@@ -2235,4 +2285,22 @@ function AboutCategory({ s, platform }: { s: Settings; platform: Platform }) {
         )}
     </>
   );
+}
+
+/** Strip trailing separators; Windows paths compare case-insensitively. */
+function normPath(p: string): string {
+  const t = p.replace(/[\\/]+$/, "");
+  return /^[a-z]:|\\/i.test(t) ? t.toLowerCase() : t;
+}
+
+/** Whether `child` is a folder inside `parent` (not `parent` itself). */
+function isInside(child: string, parent: string): boolean {
+  const c = normPath(child);
+  const p = normPath(parent);
+  return c.startsWith(`${p}/`) || c.startsWith(`${p}\\`);
+}
+
+/** `child`'s path below `parent`: "/a/Sites/old" under "/a/Sites" → "old". */
+function relativeTo(child: string, parent: string): string {
+  return child.replace(/[\\/]+$/, "").slice(parent.replace(/[\\/]+$/, "").length + 1);
 }

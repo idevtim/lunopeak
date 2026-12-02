@@ -126,6 +126,8 @@ export interface SidebarPrefs {
 
 export interface Settings {
   scanDirs: string[];
+  /** Folders inside `scanDirs` whose repos are skipped (absolute paths). */
+  excludeDirs: string[];
   apiKeys: {
     anthropic: string | null;
     openai: string | null;
