@@ -549,7 +549,7 @@ const CURSOR_BUNDLE_ID: &str = "com.todesktop.230313mzl4w4u92";
 
 const EDITOR_CURSOR: EditorSpec = EditorSpec {
     id: "cursor",
-    label: "Cursor",
+    label: "Grok Build",
     platforms: ALL,
     cli: &["cursor"],
     mac_app: Some("Cursor"),
