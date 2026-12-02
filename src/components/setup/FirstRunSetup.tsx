@@ -236,7 +236,7 @@ function SetupCard({
     onFinished();
   };
 
-  const watched = (["claudeCode", "codex", "cursor"] as const).filter(
+  const watched = (["claudeCode", "codex", "cursor", "copilot", "grok", "antigravity"] as const).filter(
     (k) => settings.agents[k] && (installed?.[k] ?? true),
   ).length;
   const repoCount = scan.counts
