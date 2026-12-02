@@ -225,7 +225,7 @@ pub fn search_transcripts(src: Sources, query: &str) -> Vec<crate::models::Trans
             Agent::Codex | Agent::Cursor => {}
         }
     }
-    out.sort_by(|a, b| b.matches.cmp(&a.matches));
+    out.sort_by_key(|m| std::cmp::Reverse(m.matches));
     out
 }
 
