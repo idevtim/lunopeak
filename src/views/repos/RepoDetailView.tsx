@@ -1,3 +1,6 @@
+import { agentInfo } from "@/lib/agents";
+import { openSession } from "@/lib/sessionNav";
+import { AgentIcon } from "@/components/ui/AgentIcon";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -30,14 +33,12 @@ import { cn } from "@/lib/utils";
 import { confirm } from "@/stores/confirmStore";
 import { toast } from "@/stores/toastStore";
 import { useEditorPickerStore } from "@/stores/editorPickerStore";
-import type { BranchInfo, DirtyFile, InstalledAgents, RepoDetail, RepoSetup } from "@/types/api";
+import type { BranchInfo, DirtyFile, InstalledAgents, LiveAgent, RepoDetail, RepoSetup } from "@/types/api";
 import { FileDiffList } from "@/views/diffs/FileDiffList";
 import { PanelCard, LinkButton, ListRow } from "./Panel";
 import { aheadBehind, dayLabel, isUnder, shortAgo, tildePath } from "./repoUtils";
 
-type Agent = "claude" | "codex" | "cursor";
-
-const AGENT_LABEL: Record<Agent, string> = { claude: "Claude", codex: "Codex", cursor: "Cursor" };
+type Agent = LiveAgent;
 const RECENT_SESSIONS = 5;
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -136,19 +137,28 @@ function RepoDetailBody({ detail }: { detail: RepoDetail }) {
 
 function openAgent(agent: Agent, path: string) {
   const fn =
-    agent === "codex" ? api.openInCodex : agent === "cursor" ? api.openInCursor : api.openInClaude;
+    agent === "codex"
+      ? api.openInCodex
+      : agent === "cursor"
+        ? api.openInCursor
+        : agent === "claude"
+          ? api.openInClaude
+          : (p: string) => api.openInAgent(agent, p);
   return fn(path).catch((e) =>
-    toast.error(`Couldn’t open ${AGENT_LABEL[agent]}`, errorText(e)),
+    toast.error(`Couldn’t open ${agentInfo(agent).short}`, errorText(e)),
   );
 }
 
 function installedAgents(installed: InstalledAgents | undefined): Agent[] {
-  // Claude > Codex > Cursor, same order as `primaryInstalledAgent`.
+  // Claude > Codex > Cursor, same order as `primaryInstalledAgent`, then the rest.
   if (!installed) return ["claude", "codex", "cursor"];
   const out: Agent[] = [];
   if (installed.claudeCode) out.push("claude");
   if (installed.codex) out.push("codex");
   if (installed.cursor) out.push("cursor");
+  if (installed.copilot) out.push("copilot");
+  if (installed.grok) out.push("grok");
+  if (installed.antigravity) out.push("antigravity");
   return out;
 }
 
@@ -281,7 +291,7 @@ function AgentSplitButton({ path, agents }: { path: string; agents: Agent[] }) {
         className={cn(base, "gap-[7px] rounded-l-lg px-3 py-[7px] text-[13px] font-medium", agents.length < 2 && "rounded-r-lg")}
       >
         <ProviderIcon provider={primary} size={13} />
-        Open in {AGENT_LABEL[primary]}
+        Open in {agentInfo(primary).short}
       </button>
       {agents.length > 1 && (
         <button
@@ -311,7 +321,7 @@ function AgentSplitButton({ path, agents }: { path: string; agents: Agent[] }) {
               className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] text-zinc-800 hover:bg-black/[0.05] dark:text-zinc-200 dark:hover:bg-white/[0.06]"
             >
               <ProviderIcon provider={a} size={13} className="text-zinc-500" />
-              Open in {AGENT_LABEL[a]}
+              Open in {agentInfo(a).short}
             </button>
           ))}
         </div>
@@ -344,7 +354,7 @@ function UncommittedCard({ path, agent }: { path: string; agent: Agent | null })
     if (!agent) return;
     try {
       await navigator.clipboard.writeText(COMMIT_PROMPT);
-      toast.success("Prompt copied", `Paste it into ${AGENT_LABEL[agent]} to commit these changes.`);
+      toast.success("Prompt copied", `Paste it into ${agentInfo(agent).short} to commit these changes.`);
     } catch {
       // Clipboard can be blocked; opening the agent is still useful.
     }
@@ -409,7 +419,7 @@ function UncommittedCard({ path, agent }: { path: string; agent: Agent | null })
           </Button>
           {agent && (
             <Button className="py-1.5" onClick={() => void askToCommit()}>
-              Ask {AGENT_LABEL[agent]} to commit
+              Ask {agentInfo(agent).short} to commit
             </Button>
           )}
         </div>
@@ -435,7 +445,7 @@ function RecentSessionsCard({ path }: { path: string }) {
         <Bone className="h-20" />
       ) : list.length === 0 ? (
         <p className="m-0 text-[12.5px] text-zinc-500 dark:text-zinc-400">
-          No Claude Code sessions in this repo yet.
+          No agent sessions in this repo yet.
         </p>
       ) : (
         <div className="flex flex-col">
@@ -443,13 +453,13 @@ function RecentSessionsCard({ path }: { path: string }) {
             <button
               key={s.id}
               type="button"
-              onClick={() => navigateTo("session-replay", { id: s.id })}
+              onClick={() => openSession(s, (id) => navigateTo("session-replay", { id }))}
               className={cn(
                 "-mx-1.5 flex items-center gap-2.5 px-1.5 py-2 text-left transition-colors hover:bg-black/[0.03] dark:hover:bg-white/[0.04]",
                 i === 0 ? "rounded-lg" : "border-t border-black/[0.05] dark:border-white/[0.06]",
               )}
             >
-              <ProviderIcon provider="claude" size={13} className="text-amber-600 dark:text-amber-400" />
+              <AgentIcon agent={s.agent} size={13} />
               <span className="flex min-w-0 flex-1 flex-col gap-px">
                 <span className="truncate text-[13px] text-zinc-900 dark:text-zinc-100">
                   {s.firstPrompt?.trim() || "Untitled session"}

@@ -6,6 +6,7 @@
 
 #[macro_use]
 pub mod logger;
+pub mod agents;
 pub mod direct;
 pub mod discovery;
 pub mod feeds;

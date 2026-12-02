@@ -54,7 +54,7 @@ pub fn collect(agents: &AgentSources, force: bool) -> UsageLimits {
     // They run side by side: each can be a network round-trip (and Claude's
     // also a local JSONL scan), so a cold start would otherwise pay all three
     // in series before the first card paints.
-    let (claude, codex, cursor) = std::thread::scope(|scope| {
+    let (claude, codex, cursor, copilot, antigravity) = std::thread::scope(|scope| {
         let claude = scope.spawn(|| agents.claude_code.then(|| claude_usage(force)).flatten());
         let codex = scope.spawn(|| codex_usage(agents.codex));
         // `cursor_web` is gated separately from `cursor` because the cookie read
@@ -62,14 +62,32 @@ pub fn collect(agents: &AgentSources, force: bool) -> UsageLimits {
         // want that firing unprompted just because Cursor is installed. It also
         // requires `cursor` itself: the Settings switch greys out when Cursor is
         // off but keeps its stored value, so honor both here.
-        let cursor = scope.spawn(|| cursor_usage(agents.cursor && agents.cursor_web));
+        // `grok usage` asks xAI through the CLI's sign-in, so it waits on
+        // Grok Build being switched on too.
+        let cursor = scope.spawn(|| cursor_usage(agents.cursor && agents.cursor_web, agents.cursor));
+        // Through the user's own `gh` login, like the PR views.
+        // Only for Copilot users: the toggle defaults on for everyone.
+        let copilot = scope.spawn(|| {
+            (agents.copilot && super::install::installed_agents().copilot)
+                .then(|| super::copilot_web::usage(force))
+                .flatten()
+        });
+        // Opt-in: `agy usage` (the CLI's own sign-in), else the running app's
+        // local server, whose token is on its command line.
+        let antigravity = scope.spawn(|| {
+            (agents.antigravity && agents.antigravity_limits)
+                .then(|| super::antigravity_quota::usage(force))
+                .flatten()
+        });
         (
             claude.join().ok().flatten(),
             codex.join().ok().flatten(),
             cursor.join().ok().flatten(),
+            copilot.join().ok().flatten(),
+            antigravity.join().ok().flatten(),
         )
     });
-    let providers = [claude, codex, cursor].into_iter().flatten().collect();
+    let providers = [claude, codex, cursor, copilot, antigravity].into_iter().flatten().collect();
     UsageLimits { providers }
 }
 
@@ -90,6 +108,7 @@ fn demo_usage_limits() -> UsageLimits {
                     resets_at: Some(now + 2 * 60 * 60 + 18 * 60),
                     window_seconds: five_h,
                     unlimited: false,
+                    label: None,
                 },
                 weekly: UsageWindow {
                     used_percent: Some(28.0),
@@ -99,6 +118,7 @@ fn demo_usage_limits() -> UsageLimits {
                     resets_at: Some(now + 4 * 24 * 60 * 60),
                     window_seconds: week,
                     unlimited: false,
+                    label: None,
                 },
                 notice: None,
                 model_limits: vec![ModelLimit {
@@ -111,6 +131,7 @@ fn demo_usage_limits() -> UsageLimits {
                         resets_at: Some(now + 4 * 24 * 60 * 60),
                         window_seconds: week,
                         unlimited: false,
+                        label: None,
                     },
                     is_active: false,
                 }],
@@ -126,6 +147,7 @@ fn demo_usage_limits() -> UsageLimits {
                     resets_at: Some(now + 3 * 60 * 60 + 4 * 60),
                     window_seconds: five_h,
                     unlimited: false,
+                    label: None,
                 },
                 weekly: UsageWindow {
                     used_percent: Some(22.0),
@@ -135,11 +157,45 @@ fn demo_usage_limits() -> UsageLimits {
                     resets_at: Some(now + 5 * 24 * 60 * 60),
                     window_seconds: week,
                     unlimited: false,
+                    label: None,
                 },
                 notice: None,
                 model_limits: Vec::new(),
             },
+            // Grok Build, Copilot and Antigravity: one labelled window each,
+            // matching the frontend's demo fixtures.
+            demo_single("cursor", "pro", "Your plan", 64.0, now + 9 * 24 * 60 * 60, 30 * 24 * 60 * 60),
+            demo_single("copilot", "pro", "This month", 31.0, now + 29 * 24 * 60 * 60, 30 * 24 * 60 * 60),
+            demo_single("antigravity", "pro", "This week · Gemini Models", 38.0, now + 5 * 24 * 60 * 60, week),
         ],
+    }
+}
+
+/// A demo provider with one labelled window and an empty second slot.
+fn demo_single(provider: &str, plan: &str, label: &str, pct: f64, resets_at: i64, secs: u32) -> ProviderUsage {
+    let empty = UsageWindow {
+        used_percent: None,
+        tokens: 0,
+        cost_usd: 0.0,
+        message_count: 0,
+        resets_at: None,
+        window_seconds: 7 * 24 * 60 * 60,
+        unlimited: false,
+        label: None,
+    };
+    ProviderUsage {
+        provider: provider.into(),
+        plan: Some(plan.into()),
+        five_hour: UsageWindow {
+            used_percent: Some(pct),
+            resets_at: Some(resets_at),
+            window_seconds: secs,
+            label: Some(label.into()),
+            ..empty.clone()
+        },
+        weekly: empty,
+        notice: None,
+        model_limits: Vec::new(),
     }
 }
 
@@ -289,6 +345,7 @@ fn claude_usage(force: bool) -> Option<ProviderUsage> {
         }),
         window_seconds: (FIVE_HOURS_MS / 1000) as u32,
         unlimited: unlimited_5h,
+        label: None,
     };
     let weekly = UsageWindow {
         used_percent: pct_7d,
@@ -298,6 +355,7 @@ fn claude_usage(force: bool) -> Option<ProviderUsage> {
         resets_at: reset_7d.or_else(|| acc_7d.oldest_ts.map(|ts| (ts + SEVEN_DAYS_MS) / 1000)),
         window_seconds: (SEVEN_DAYS_MS / 1000) as u32,
         unlimited: false,
+        label: None,
     };
 
     let model_limits = fetch
@@ -352,6 +410,7 @@ fn scoped_model_limit(l: &RemoteScopedLimit, by_model: &HashMap<String, WindowAc
                 .or_else(|| oldest.map(|ts| (ts + SEVEN_DAYS_MS) / 1000)),
             window_seconds: (SEVEN_DAYS_MS / 1000) as u32,
             unlimited: false,
+            label: None,
         },
         is_active: l.is_active,
     }
@@ -1552,6 +1611,7 @@ fn codex_provider(
             resets_at: fresh.and_then(|w| w.resets_at),
             window_seconds,
             unlimited: false,
+            label: None,
         }
     };
     ProviderUsage {
@@ -1798,14 +1858,22 @@ fn extract_rate_limits_json(body: &str) -> Option<&str> {
 /// installed browser, the headline is replaced with the real plan utilization
 /// from `cursor.com/api/usage-summary` and the weekly slot is repurposed to
 /// show on-demand (overage) spend. SQLite data still provides the chat count.
-pub fn cursor_usage(web_enabled: bool) -> Option<ProviderUsage> {
+pub fn cursor_usage(web_enabled: bool, cli_enabled: bool) -> Option<ProviderUsage> {
     use rusqlite::{Connection, OpenFlags};
+
+    // The plan's usage pool, which the app and the `grok` CLI share, from
+    // the CLI's own sign-in. Preferred over cursor.com's cookie read, and
+    // enough for a row on its own when only the CLI is installed.
+    let cli = cli_enabled
+        .then(super::grok::plan_usage)
+        .flatten()
+        .filter(|c| c.used_percent.is_some());
 
     // Gate on the actual Cursor app being installed. The state DB can linger
     // in AppData / Application Support after an uninstall, so checking only
     // the DB would keep showing a row for users who no longer have Cursor.
     if !cursor_installed() {
-        return None;
+        return cli.map(|c| grok_plan_row(c, None));
     }
 
     let db_path = cursor_state_db()?;
@@ -1823,15 +1891,7 @@ pub fn cursor_usage(web_enabled: bool) -> Option<ProviderUsage> {
     )
     .ok()?;
 
-    let raw: String = conn
-        .query_row(
-            "SELECT value FROM ItemTable WHERE key = 'composer.composerHeaders'",
-            [],
-            |row| row.get(0),
-        )
-        .ok()?;
-    let parsed: serde_json::Value = serde_json::from_str(&raw).ok()?;
-    let composers = parsed.get("allComposers")?.as_array()?;
+    let composers = super::live_cursor::composer_header_values(&conn)?;
 
     // 24h window — wide enough to keep the headline live across a full
     // workday gap, narrow enough that stale conversations don't dominate.
@@ -1860,7 +1920,7 @@ pub fn cursor_usage(web_enabled: bool) -> Option<ProviderUsage> {
     let mut active_count: u32 = 0;
     let mut fallback_pct: Option<f64> = None;
     let mut fallback_ts: i64 = 0;
-    for c in composers {
+    for c in &composers {
         if c.get("isArchived")
             .and_then(|v| v.as_bool())
             .unwrap_or(false)
@@ -1911,6 +1971,10 @@ pub fn cursor_usage(web_enabled: bool) -> Option<ProviderUsage> {
     // headline only when it carries an actual `plan_pct`; otherwise we keep
     // the SQLite path and just borrow the web's membership label, which is
     // more authoritative than the cached `cursorAuth/stripeMembershipType`.
+    if let Some(c) = cli {
+        return Some(grok_plan_row(c, plan));
+    }
+
     let web = if web_enabled {
         cursor_web::fetch()
     } else {
@@ -1932,6 +1996,7 @@ pub fn cursor_usage(web_enabled: bool) -> Option<ProviderUsage> {
                 resets_at: snap.billing_cycle_end_unix,
                 window_seconds: cursor_web::window_seconds_for(snap.billing_cycle_end_unix),
                 unlimited: false,
+                label: Some("This billing period".into()),
             };
             // On-demand spend % only makes sense when a cap is set. With no
             // cap we still report the dollar amount via `cost_usd` so the UI
@@ -1951,6 +2016,7 @@ pub fn cursor_usage(web_enabled: bool) -> Option<ProviderUsage> {
                 resets_at: snap.billing_cycle_end_unix,
                 window_seconds: cursor_web::window_seconds_for(snap.billing_cycle_end_unix),
                 unlimited: false,
+                label: Some("On-demand spend".into()),
             };
             let plan_label = snap.membership_type.or(plan);
             (plan_window, on_demand_window, plan_label)
@@ -1968,6 +2034,7 @@ pub fn cursor_usage(web_enabled: bool) -> Option<ProviderUsage> {
                 // purely informational.
                 window_seconds: 24 * 60 * 60,
                 unlimited: false,
+                label: Some("Current chat".into()),
             };
             // No weekly equivalent; leave it as a no-data window so the
             // frontend can render Cursor as a single-bar provider.
@@ -1979,6 +2046,7 @@ pub fn cursor_usage(web_enabled: bool) -> Option<ProviderUsage> {
                 resets_at: None,
                 window_seconds: 7 * 24 * 60 * 60,
                 unlimited: false,
+                label: None,
             };
             // Borrow the membership label from the web snapshot when we have
             // one — it's more authoritative than the cached SQLite value.
@@ -1998,6 +2066,33 @@ pub fn cursor_usage(web_enabled: bool) -> Option<ProviderUsage> {
         notice,
         model_limits: Vec::new(),
     })
+}
+
+/// The Grok Build row from `grok usage`: the plan's pool as the headline,
+/// with its reset. `local_plan` is the app database's label, used when the
+/// CLI doesn't name the plan.
+fn grok_plan_row(c: super::grok::PlanUsage, local_plan: Option<String>) -> ProviderUsage {
+    let window = |used_percent: Option<f64>, resets_at: Option<i64>, secs: u32| UsageWindow {
+        used_percent,
+        tokens: 0,
+        cost_usd: 0.0,
+        message_count: 0,
+        resets_at,
+        window_seconds: secs,
+        unlimited: false,
+        label: None,
+    };
+    ProviderUsage {
+        provider: "cursor".into(),
+        plan: c.plan.or(local_plan),
+        five_hour: UsageWindow {
+            label: Some("Your plan".into()),
+            ..window(c.used_percent, c.resets_at, cursor_web::window_seconds_for(c.resets_at))
+        },
+        weekly: window(None, None, 7 * 24 * 60 * 60),
+        notice: None,
+        model_limits: Vec::new(),
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -2043,13 +2138,21 @@ fn cursor_installed() -> bool {
     cursor_install_paths().iter().any(|p| p.exists())
 }
 
+/// Cursor's desktop app was renamed Grok Build on 2026-11-30; the auto-update
+/// renames the bundle but keeps its id, executable and data paths.
+#[cfg(target_os = "macos")]
+const CURSOR_APP_NAMES: [&str; 2] = ["Cursor.app", "Grok Build.app"];
+
 #[cfg(target_os = "macos")]
 fn cursor_install_paths() -> Vec<PathBuf> {
-    let mut paths = vec![PathBuf::from("/Applications/Cursor.app")];
+    let mut roots = vec![PathBuf::from("/Applications")];
     if let Some(home) = dirs::home_dir() {
-        paths.push(home.join("Applications").join("Cursor.app"));
+        roots.push(home.join("Applications"));
     }
-    paths
+    roots
+        .iter()
+        .flat_map(|r| CURSOR_APP_NAMES.iter().map(move |n| r.join(n)))
+        .collect()
 }
 
 #[cfg(target_os = "windows")]
@@ -2086,6 +2189,15 @@ fn cursor_install_paths() -> Vec<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    /// Grok Build's row from `grok usage` and its local database (no
+    /// cursor.com call):
+    /// `cargo test -p lunopeak-core cursor_usage_live -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn cursor_usage_live() {
+        println!("{:#?}", cursor_usage(false, true));
+    }
+
     use super::*;
 
     /// Turning Claude Code off must skip its usage fetch entirely, so the
@@ -2099,6 +2211,10 @@ mod tests {
             codex: false,
             cursor: false,
             cursor_web: true,
+            copilot: false,
+            grok: false,
+            antigravity: false,
+            antigravity_limits: false,
             initialized: true,
         };
         let limits = collect(&agents, false);

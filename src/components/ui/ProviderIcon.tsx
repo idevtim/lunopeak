@@ -19,8 +19,12 @@ export function ProviderIcon({
     key === "claude" || key === "anthropic" ? "/icons/anthropic.png" :
     key === "codex" || key === "openai" ? "/icons/openai.png" :
     key === "gemini" ? "/icons/gemini.svg" :
-    key === "xai" || key === "grok" ? "/icons/xai.svg" :
-    key === "cursor" ? "/icons/cursor.png" :
+    key === "antigravity" || key === "agy" ? "/icons/antigravity.svg" :
+    key === "copilot" || key === "github copilot" || key === "github" ? "/icons/github.svg" :
+    // xAI's X is for its API (Assistant settings). The Grok Build app and
+    // CLI share Grok Build's cube, which is Cursor's old mark.
+    key === "xai" ? "/icons/xai.svg" :
+    key === "cursor" || key === "grok" || key === "grok build" ? "/icons/cursor.png" :
     key === "ollama" ? "/icons/ollama.svg" :
     null;
   if (!src) return null;
@@ -28,6 +32,9 @@ export function ProviderIcon({
   const style: CSSProperties = {
     width: size,
     height: size,
+    // Antigravity's arch is multicolored. Its accent class sets `--agy-fill`
+    // to the brand gradient; under a neutral class it stays one color.
+    ...(src === "/icons/antigravity.svg" ? { background: "var(--agy-fill, currentColor)" } : {}),
     WebkitMaskImage: `url("${src}")`,
     maskImage: `url("${src}")`,
     WebkitMaskRepeat: "no-repeat",

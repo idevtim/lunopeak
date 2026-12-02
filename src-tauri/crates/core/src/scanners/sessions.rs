@@ -62,7 +62,7 @@ type Stamp = (SystemTime, usize);
 /// Bumped with the app version, so any release that changes what
 /// `parse_session_file` extracts re-parses once instead of serving stale
 /// sessions. Bump the suffix for parser changes made between releases.
-const DISK_CACHE_VERSION: &str = concat!(env!("LUNOPEAK_VERSION"), "/4");
+const DISK_CACHE_VERSION: &str = concat!(env!("LUNOPEAK_VERSION"), "/5");
 
 /// On-disk row: `Session::cost_by_day`, `cost_by_branch` and `cost_by_slot`
 /// are `#[serde(skip)]` (kept off IPC), so they travel alongside the session
@@ -343,6 +343,7 @@ fn parse_session_file(path: &Path, subagents: &[PathBuf]) -> Option<Session> {
 
     Some(Session {
         host: None,
+        agent: crate::agents::Agent::Claude.id().to_string(),
         id: session_id,
         project_name: cwd.as_deref().and_then(|p| {
             Path::new(p)
@@ -857,6 +858,7 @@ pub fn scan_detail(id: &str) -> Option<SessionDetail> {
         session_id.or_else(|| path.file_stem().map(|s| s.to_string_lossy().to_string()))?;
 
     Some(SessionDetail {
+        agent: crate::agents::Agent::Claude.id().to_string(),
         id: resolved_id,
         project_name: cwd.as_deref().and_then(|p| {
             Path::new(p)
@@ -1166,7 +1168,7 @@ pub fn scan_all(cache: &Cache) -> Result<Vec<Session>> {
 /// Aggregate stats for the Sessions view.
 pub fn stats(sessions: &[Session]) -> SessionStats {
     let mut hour_histogram = [0u32; 24];
-    let mut by_model: HashMap<String, ModelUsage> = HashMap::new();
+    let mut by_model: HashMap<(String, String), ModelUsage> = HashMap::new();
     let mut total_messages = 0u64;
     let mut total_cost = 0.0;
     let mut usage = TokenUsage::default();
@@ -1188,8 +1190,9 @@ pub fn stats(sessions: &[Session]) -> SessionStats {
         }
 
         let key = s.model.clone().unwrap_or_else(|| "unknown".into());
-        let entry = by_model.entry(key.clone()).or_insert(ModelUsage {
+        let entry = by_model.entry((s.agent.clone(), key.clone())).or_insert(ModelUsage {
             model: key,
+            agent: s.agent.clone(),
             sessions: 0,
             cost_usd: 0.0,
             tokens: 0,
@@ -1200,8 +1203,11 @@ pub fn stats(sessions: &[Session]) -> SessionStats {
         entry.cost_usd += s.cost_usd;
         entry.tokens += s.usage.input + s.usage.output;
         entry.cache_read_tokens += s.usage.cache_read;
-        entry.cache_read_savings_usd +=
-            crate::pricing::cache_read_savings_usd(&entry.model, s.usage.cache_read);
+        // Anthropic's discounted cache-read rates; other agents bill their own way.
+        if s.agent == crate::agents::Agent::Claude.id() {
+            entry.cache_read_savings_usd +=
+                crate::pricing::cache_read_savings_usd(&entry.model, s.usage.cache_read);
+        }
     }
 
     let mut by_model: Vec<ModelUsage> = by_model.into_values().collect();
@@ -1223,7 +1229,7 @@ pub fn stats(sessions: &[Session]) -> SessionStats {
 
 /// Cost breakdown for the Costs view.
 pub fn costs(sessions: &[Session]) -> CostBreakdown {
-    let mut by_model: HashMap<String, ModelUsage> = HashMap::new();
+    let mut by_model: HashMap<(String, String), ModelUsage> = HashMap::new();
     let mut by_repo: HashMap<String, RepoCost> = HashMap::new();
     let mut total = 0.0_f64;
     let mut total_tokens: u64 = 0;
@@ -1237,8 +1243,9 @@ pub fn costs(sessions: &[Session]) -> CostBreakdown {
         total_tokens += session_tokens;
         total_messages += s.message_count as u64;
         let model_key = s.model.clone().unwrap_or_else(|| "unknown".into());
-        let m = by_model.entry(model_key.clone()).or_insert(ModelUsage {
+        let m = by_model.entry((s.agent.clone(), model_key.clone())).or_insert(ModelUsage {
             model: model_key,
+            agent: s.agent.clone(),
             sessions: 0,
             cost_usd: 0.0,
             tokens: 0,
@@ -1249,8 +1256,11 @@ pub fn costs(sessions: &[Session]) -> CostBreakdown {
         m.cost_usd += s.cost_usd;
         m.tokens += session_tokens;
         m.cache_read_tokens += s.usage.cache_read;
-        m.cache_read_savings_usd +=
-            crate::pricing::cache_read_savings_usd(&m.model, s.usage.cache_read);
+        // Anthropic's discounted cache-read rates; other agents bill their own way.
+        if s.agent == crate::agents::Agent::Claude.id() {
+            m.cache_read_savings_usd +=
+                crate::pricing::cache_read_savings_usd(&m.model, s.usage.cache_read);
+        }
 
         let repo_key = s
             .project_name
@@ -2000,6 +2010,7 @@ mod tests {
 
         let session = Session {
             host: None,
+            agent: "claude".into(),
             id: "s1".into(),
             project_path: None,
             project_name: None,

@@ -1,3 +1,5 @@
+import { AgentIcon } from "@/components/ui/AgentIcon";
+import { canReplay } from "@/lib/sessionNav";
 import { useMemo, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { FileDiff as FileDiffIcon } from "lucide-react";
@@ -8,7 +10,6 @@ import { useOpenInEditor } from "@/hooks/useOpenInEditor";
 import { Page, PageHeader, Card, Mono } from "@/components/ui/Page";
 import { Button } from "@/components/ui/Button";
 import { Bone, EmptyState, ErrorState, PageLoading } from "@/components/ui/PageStates";
-import { ProviderIcon } from "@/components/ui/ProviderIcon";
 import { plural } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { FileDiff, RepoOverviewEntry, Session } from "@/types/api";
@@ -76,7 +77,7 @@ export function DiffsView() {
         <PageHeader title="Diffs" />
         <ErrorState
           title="Couldn’t read your session logs"
-          body="LunoPeak couldn’t open your Claude Code session logs. They may have moved, or LunoPeak needs Full Disk Access."
+          body="LunoPeak couldn’t open your agents’ session logs. They may have moved, or LunoPeak needs Full Disk Access."
           onRetry={() => void sessions.refetch()}
           error={sessions.error}
         />
@@ -138,7 +139,7 @@ export function DiffsView() {
                     : "hover:bg-black/[0.035] dark:hover:bg-white/[0.05]",
                 )}
               >
-                <ProviderIcon provider="claude" size={13} className="mt-0.5 text-amber-600 dark:text-amber-400" />
+                <AgentIcon agent={c.session.agent} size={13} className="mt-0.5" />
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <span
                     className={cn(
@@ -212,7 +213,9 @@ function SessionPane({
           <span className="text-xs text-zinc-500 dark:text-zinc-400">{summary}</span>
         </div>
         {folder && <Button onClick={() => openInEditor(folder)}>Open in editor</Button>}
-        <Button onClick={() => navigateTo("session-replay", { id: session.id })}>Replay session</Button>
+        {canReplay(session) && (
+          <Button onClick={() => navigateTo("session-replay", { id: session.id })}>Replay session</Button>
+        )}
       </div>
       {gitFailed ? (
         <p className="m-0 px-4 py-3 text-[12.5px] text-rose-700 dark:text-rose-400">

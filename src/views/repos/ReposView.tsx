@@ -157,7 +157,7 @@ export function ReposView() {
           <span>Repo</span>
           <span>Status</span>
           <span className="text-right">Last change</span>
-          <span className="text-right" title="Claude Code spend in this repo over the last 30 days">
+          <span className="text-right" title="Agent spend in this repo over the last 30 days">
             Agent cost
           </span>
           <span />

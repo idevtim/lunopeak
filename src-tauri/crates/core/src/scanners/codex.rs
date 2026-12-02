@@ -294,6 +294,7 @@ fn parse_rollout(path: &Path) -> Option<Session> {
 
     Some(Session {
         host: None,
+        agent: crate::agents::Agent::Codex.id().to_string(),
         id: session_id,
         project_name: cwd.as_deref().and_then(|p| {
             Path::new(p)

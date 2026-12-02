@@ -32,13 +32,13 @@ export const EDITORS: EditorOption[] = [
   },
   {
     id: "cursor",
-    label: "Cursor",
-    hint: "AI code editor (cursor.com)",
+    label: "Grok Build",
+    hint: "AI code editor, formerly Cursor",
   },
   {
     id: "antigravity",
     label: "Antigravity",
-    hint: "Google's agentic IDE",
+    hint: "Google's agentic IDE (Antigravity IDE)",
   },
   {
     id: "windsurf",

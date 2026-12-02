@@ -358,7 +358,7 @@ function AllRepos({
               <div className="mt-auto flex flex-col gap-1 rounded-[10px] bg-black/[0.03] px-3 py-2.5 text-xs text-zinc-600 dark:bg-white/[0.04] dark:text-zinc-400">
                 {t.sessions > 0 && (
                   <span>
-                    <b className="text-zinc-900 dark:text-zinc-100">{plural(t.sessions, "Claude Code session")}</b> ·{" "}
+                    <b className="text-zinc-900 dark:text-zinc-100">{plural(t.sessions, "agent session")}</b> ·{" "}
                     {formatUsd(t.agentCostUsd)} spent
                   </span>
                 )}

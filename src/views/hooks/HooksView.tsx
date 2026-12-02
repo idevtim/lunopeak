@@ -1,3 +1,4 @@
+import { AgentIcon } from "@/components/ui/AgentIcon";
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CircleDot } from "lucide-react";
@@ -43,7 +44,8 @@ export function HooksView() {
   if (hooks.isLoading) return showSkeleton ? <HooksSkeleton /> : null;
 
   // Only known when at least one global hook exists — that's the file it came from.
-  const globalSettings = list.find((h) => h.scope === "global" && h.sourcePath)?.sourcePath ?? null;
+  // Claude Code's settings.json; other agents' hook files open from their rows.
+  const globalSettings = list.find((h) => h.scope === "global" && !h.agent && h.sourcePath)?.sourcePath ?? null;
   const header = (
     <PageHeader
       title="Hooks"
@@ -113,6 +115,7 @@ export function HooksView() {
                     i > 0 && "border-t border-black/[0.05] dark:border-white/[0.06]",
                   )}
                 >
+                  <AgentIcon agent={h.agent} size={13} />
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span className="text-[13px] text-zinc-900 dark:text-zinc-100">
                       {describeCommand(h.command)}

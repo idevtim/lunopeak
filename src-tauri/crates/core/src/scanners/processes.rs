@@ -8,8 +8,9 @@ use std::time::{Duration, SystemTime};
 use sysinfo::{Pid, ProcessRefreshKind, RefreshKind, System};
 
 /// Process names we count as "active AI dev sessions". Compared
-/// case-insensitively against the executable name.
-const TARGET_NAMES: &[&str] = &["claude", "codex", "cursor", "cline"];
+/// case-insensitively against the executable name. Grok Build's runtime is
+/// also caught by path (`is_grok_runtime`), since `grok` is a symlink to it.
+const TARGET_NAMES: &[&str] = &["claude", "codex", "cursor", "cline", "copilot", "grok", "agy"];
 
 /// System path prefixes that indicate the cwd is not a real project — these
 /// are mostly app bundles and OS dirs that helper subprocesses inherit when
@@ -88,6 +89,7 @@ pub fn scan() -> Vec<ActiveProcess> {
         out.push(ActiveProcess {
             host: None,
             pid: pid.as_u32(),
+            agent: crate::agents::Agent::of_process(&name).map(|a| a.id().to_string()),
             name,
             cwd: final_cwd,
             runtime_sec: proc_.run_time(),
@@ -95,6 +97,8 @@ pub fn scan() -> Vec<ActiveProcess> {
         });
     }
     let out = collapse_helpers(out, "cursor");
+    // The TUI and its session daemon are one agent to the user.
+    let out = collapse_helpers(out, "grok");
     let mut out = collapse_helpers(out, "codex");
     out.sort_by_key(|p| std::cmp::Reverse(p.runtime_sec));
     out
@@ -224,6 +228,12 @@ fn match_target(proc_: &sysinfo::Process) -> Option<String> {
             .copied()
     };
 
+    // `claude --chrome-native-host` is the bridge Chrome starts for the
+    // Claude in Chrome extension (cwd `~/.claude/chrome`), not a session.
+    if proc_.cmd().iter().any(|a| a == "--chrome-native-host") {
+        return None;
+    }
+
     let proc_name = proc_.name().to_string_lossy().into_owned();
     let normalized = normalize(&proc_name);
 
@@ -235,6 +245,12 @@ fn match_target(proc_: &sysinfo::Process) -> Option<String> {
     // is_project_cwd, so we'd see *no* Cursor row without keeping helpers.
     if normalized == "cursor" || normalized.starts_with("cursor helper") {
         return Some("Cursor".to_string());
+    }
+
+    // `~/.grok/bin/grok` (and `agent`) link to `agent-host-<ver>-<os>-<arch>`,
+    // so the kernel may report the runtime's name. Label it as typed.
+    if normalized.starts_with("agent-host") && is_grok_runtime(proc_.exe()) {
+        return Some("grok".to_string());
     }
 
     let matched = if target_match(&normalized).is_some() {
@@ -249,8 +265,13 @@ fn match_target(proc_: &sysinfo::Process) -> Option<String> {
         None
     };
     let matched = matched.or_else(|| {
-        for arg in proc_.cmd() {
+        for (i, arg) in proc_.cmd().iter().enumerate() {
             let s = arg.to_string_lossy();
+            // Past argv[0], only a path counts (`node /…/bin/codex`): a bare
+            // word is just an argument, as in `grep claude` or `which codex`.
+            if i > 0 && !s.contains(['/', '\\']) {
+                continue;
+            }
             if let Some(file) = Path::new(s.as_ref()).file_name() {
                 if let Some(t) = target_match(&normalize(&file.to_string_lossy())) {
                     return Some(t.to_string());
@@ -288,6 +309,14 @@ fn match_target(proc_: &sysinfo::Process) -> Option<String> {
     }
 
     Some(matched)
+}
+
+/// Grok Build's CLI runtime lives in `~/.grok/downloads/` (or `$GROK_HOME`).
+fn is_grok_runtime(exe: Option<&Path>) -> bool {
+    exe.is_some_and(|p| {
+        let s = p.to_string_lossy().to_lowercase();
+        s.contains("/.grok/") || s.contains("\\.grok\\") || s.contains("/agent-host-")
+    })
 }
 
 /// Heuristic for "this codex process is bundled inside the Codex Desktop
@@ -347,6 +376,15 @@ fn is_project_cwd(cwd: Option<&str>, home: Option<&str>) -> bool {
     if let Some(home) = home {
         let home_trimmed = home.trim_end_matches(|c| c == '/' || c == '\\');
         if eq_path(trimmed, home_trimmed) {
+            return false;
+        }
+        // App data and caches, where helpers (language servers, extension
+        // hosts) run: `~/Library` on macOS, `~/.cache` on Linux.
+        if !cfg!(target_os = "windows")
+            && ["Library", ".cache"]
+                .iter()
+                .any(|d| starts_with_path(trimmed, &format!("{home_trimmed}/{d}")))
+        {
             return false;
         }
     }
@@ -475,6 +513,9 @@ struct EditorSpec {
     cli: &'static [&'static str],
     /// macOS `.app` bundle name (no `.app` suffix needed for `open -a`).
     mac_app: Option<&'static str>,
+    /// macOS bundle id, opened with `open -b` in preference to `mac_app`, for
+    /// apps that get renamed on disk (Cursor became "Grok Build.app").
+    mac_bundle_id: Option<&'static str>,
 }
 
 #[derive(Copy, Clone)]
@@ -513,6 +554,7 @@ const EDITOR_VSCODE: EditorSpec = EditorSpec {
     platforms: ALL,
     cli: &["code"],
     mac_app: Some("Visual Studio Code"),
+    mac_bundle_id: None,
 };
 const EDITOR_VSCODE_INSIDERS: EditorSpec = EditorSpec {
     id: "vscode-insiders",
@@ -520,20 +562,28 @@ const EDITOR_VSCODE_INSIDERS: EditorSpec = EditorSpec {
     platforms: ALL,
     cli: &["code-insiders"],
     mac_app: Some("Visual Studio Code - Insiders"),
+    mac_bundle_id: None,
 };
+/// Cursor's macOS bundle id, unchanged by the rename to Grok Build.
+const CURSOR_BUNDLE_ID: &str = "com.todesktop.230313mzl4w4u92";
+
 const EDITOR_CURSOR: EditorSpec = EditorSpec {
     id: "cursor",
-    label: "Cursor",
+    label: "Grok Build",
     platforms: ALL,
     cli: &["cursor"],
     mac_app: Some("Cursor"),
+    mac_bundle_id: Some(CURSOR_BUNDLE_ID),
 };
 const EDITOR_ANTIGRAVITY: EditorSpec = EditorSpec {
     id: "antigravity",
     label: "Antigravity",
     platforms: ALL,
-    cli: &["antigravity"],
-    mac_app: Some("Antigravity"),
+    // Antigravity 2.0 (2026-05) split the editor out as "Antigravity IDE";
+    // plain "Antigravity.app" is now the agent manager, which has no editor.
+    cli: &["antigravity-ide", "antigravity"],
+    mac_app: Some("Antigravity IDE"),
+    mac_bundle_id: Some("com.google.antigravity-ide"),
 };
 const EDITOR_WINDSURF: EditorSpec = EditorSpec {
     id: "windsurf",
@@ -541,6 +591,7 @@ const EDITOR_WINDSURF: EditorSpec = EditorSpec {
     platforms: ALL,
     cli: &["windsurf"],
     mac_app: Some("Windsurf"),
+    mac_bundle_id: None,
 };
 const EDITOR_ZED: EditorSpec = EditorSpec {
     id: "zed",
@@ -548,6 +599,7 @@ const EDITOR_ZED: EditorSpec = EditorSpec {
     platforms: ALL,
     cli: &["zed"],
     mac_app: Some("Zed"),
+    mac_bundle_id: None,
 };
 const EDITOR_SUBLIME: EditorSpec = EditorSpec {
     id: "sublime",
@@ -555,6 +607,7 @@ const EDITOR_SUBLIME: EditorSpec = EditorSpec {
     platforms: ALL,
     cli: &["subl"],
     mac_app: Some("Sublime Text"),
+    mac_bundle_id: None,
 };
 const EDITOR_XCODE: EditorSpec = EditorSpec {
     id: "xcode",
@@ -562,6 +615,7 @@ const EDITOR_XCODE: EditorSpec = EditorSpec {
     platforms: MAC_ONLY,
     cli: &["xed"],
     mac_app: Some("Xcode"),
+    mac_bundle_id: None,
 };
 
 const EDITORS: &[&EditorSpec] = &[
@@ -613,10 +667,14 @@ fn open_with_editor_spec(path: &str, spec: &EditorSpec) -> Result<(), String> {
         }
     }
     if cfg!(target_os = "macos") {
-        if let Some(app) = spec.mac_app {
+        let target = spec
+            .mac_bundle_id
+            .map(|id| ["-b", id])
+            .or(spec.mac_app.map(|app| ["-a", app]));
+        if let Some(args) = target {
             Command::new("open")
                 .no_window()
-                .args(["-a", app])
+                .args(args)
                 .arg(path)
                 .spawn()
                 .map_err(|e| e.to_string())?;
@@ -687,6 +745,21 @@ pub fn open_in_codex(path: &str) -> Result<(), String> {
     open_in_terminal_with_command(path, "codex")
 }
 
+/// A terminal at `path` running the agent's CLI: `copilot`, `grok` (Grok
+/// Build) or `agy` (Antigravity). Claude, Codex and Cursor have their own.
+pub fn open_in_agent(agent: &str, path: &str) -> Result<(), String> {
+    let cli = match crate::agents::Agent::from_id(agent) {
+        Some(crate::agents::Agent::Claude) => "claude",
+        Some(crate::agents::Agent::Codex) => "codex",
+        Some(crate::agents::Agent::Copilot) => "copilot",
+        Some(crate::agents::Agent::Grok) => "grok",
+        Some(crate::agents::Agent::Antigravity) => "agy",
+        Some(crate::agents::Agent::Cursor) => return open_in_cursor(path),
+        None => return Err(format!("unknown agent {agent}")),
+    };
+    open_in_terminal_with_command(path, cli)
+}
+
 /// Opens the repo directory in Cursor's GUI app. Cursor doesn't have a chat
 /// CLI to wrap the way Claude and Codex do, so the most useful entry point
 /// is `cursor <path>` — its bundled CLI launcher (installed via the in-app
@@ -702,8 +775,7 @@ pub fn open_in_cursor(path: &str) -> Result<(), String> {
     {
         Command::new("open")
             .no_window()
-            .arg("-a")
-            .arg("Cursor")
+            .args(["-b", CURSOR_BUNDLE_ID])
             .arg(path)
             .spawn()
             .map_err(|e| e.to_string())?;
@@ -766,4 +838,30 @@ pub fn git_pull(path: &str) -> Result<String, String> {
     }
     let combined = if stdout.is_empty() { stderr } else { stdout };
     Ok(combined)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_data_and_caches_are_not_projects() {
+        let home = Some("/Users/me");
+        assert!(is_project_cwd(Some("/Users/me/Sites/app"), home));
+        assert!(is_project_cwd(Some("/Users/me/Library-notes"), home));
+        if !cfg!(target_os = "windows") {
+            assert!(!is_project_cwd(Some("/Users/me/Library/Caches/aws/language-servers/x"), home));
+            assert!(!is_project_cwd(Some("/Users/me/.cache/thing"), home));
+        }
+        assert!(!is_project_cwd(Some("/Users/me"), home));
+    }
+
+    /// `cargo test -p lunopeak-core processes_live -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn processes_live() {
+        for p in scan() {
+            println!("{} {:?} {:?} {:?}", p.pid, p.name, p.agent, p.cwd);
+        }
+    }
 }

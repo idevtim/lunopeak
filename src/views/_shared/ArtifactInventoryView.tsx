@@ -1,3 +1,5 @@
+import { AGENT_IDS, AGENTS } from "@/lib/agents";
+import { AgentIcon } from "@/components/ui/AgentIcon";
 import { useMemo, useState, type ReactNode } from "react";
 import {
   useQuery,
@@ -61,6 +63,7 @@ export function ArtifactInventoryView({
 }: ArtifactInventoryProps) {
   const [filter, setFilter] = useState("");
   const [source, setSource] = useState<SourceFilter>("all");
+  const [agent, setAgent] = useState<string>("all");
   const [open, setOpen] = useState<string | null>(null);
   const installed = useInstalledAgents();
 
@@ -68,17 +71,24 @@ export function ArtifactInventoryView({
   const showSkeleton = useDelayedLoading(result.isLoading);
 
   const items = useMemo(() => result.data ?? [], [result.data]);
+  // Which agents these come from; the filter shows when there are two+.
+  const agents = useMemo(() => {
+    const present = new Set(items.map((i) => i.agent ?? "claude"));
+    return [...AGENT_IDS, "shared" as const].filter((a) => present.has(a));
+  }, [items]);
+  const shownAgent = agents.includes(agent as (typeof agents)[number]) ? agent : "all";
   const filtered = useMemo(() => {
     const q = filter.trim().toLowerCase();
     return items.filter(
       (i) =>
         (source === "all" || i.scope === source) &&
+        (shownAgent === "all" || (i.agent ?? "claude") === shownAgent) &&
         (!q ||
           i.name.toLowerCase().includes(q) ||
           i.description?.toLowerCase().includes(q) ||
           i.repoName?.toLowerCase().includes(q)),
     );
-  }, [items, filter, source]);
+  }, [items, filter, source, shownAgent]);
 
   if (result.isLoading) return showSkeleton ? <ArtifactSkeleton plural={plural} /> : null;
 
@@ -88,7 +98,7 @@ export function ArtifactInventoryView({
         <PageHeader title={title} />
         <ErrorState
           title={`Couldn't read your ${plural}`}
-          body="LunoPeak couldn't scan ~/.claude or your repos' .claude folders."
+          body="LunoPeak couldn't scan your agents' folders (~/.claude, ~/.copilot, ~/.grok, ~/.gemini, ~/.agents) or your repos."
           onRetry={() => void result.refetch()}
           error={result.error}
         />
@@ -100,7 +110,7 @@ export function ArtifactInventoryView({
     return (
       <Page>
         <PageHeader title={title} />
-        {installed && !installed.claudeCode ? (
+        {installed && !installed.claudeCode && !installed.copilot && !installed.grok && !installed.antigravity && !installed.codex ? (
           <ClaudeOnlyEmpty feature={plural} description={claudeOnlyDescription} />
         ) : (
           <EmptyState icon={empty.icon} title={empty.title} body={empty.body} />
@@ -121,6 +131,17 @@ export function ArtifactInventoryView({
           onChange={setSource}
           ariaLabel="Where it comes from"
         />
+        {agents.length > 1 && (
+          <Segmented
+            value={shownAgent}
+            options={[
+              { value: "all", label: "All agents" },
+              ...agents.map((a) => ({ value: a, label: a === "shared" ? "Shared" : AGENTS[a].short })),
+            ]}
+            onChange={setAgent}
+            ariaLabel="Agent"
+          />
+        )}
       </div>
 
       {filtered.length === 0 ? (
@@ -190,6 +211,7 @@ function ArtifactCard({
         className="flex flex-1 flex-col gap-2 px-4 py-3.5 text-left"
       >
         <div className="flex w-full items-center gap-2">
+          <AgentIcon agent={item.agent ?? "claude"} size={13} />
           <Mono className="min-w-0 flex-1 truncate text-[13px] font-semibold text-zinc-900 dark:text-zinc-100">
             {item.name}
           </Mono>

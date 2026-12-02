@@ -1,3 +1,4 @@
+import { agentInfo } from "@/lib/agents";
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { queries } from "@/lib/queries";
@@ -52,10 +53,7 @@ function markAlerted(key: string): void {
 }
 
 function providerLabel(p: UsageProvider): string {
-  if (p === "claude") return "Claude Code";
-  if (p === "codex") return "Codex";
-  if (p === "cursor") return "Cursor";
-  return p;
+  return agentInfo(p).label;
 }
 
 /**

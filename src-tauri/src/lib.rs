@@ -20,8 +20,6 @@ mod updates;
 pub(crate) use lunopeak_core::{elog, is_menubar_agent, models, process_ext, scanners, statusline};
 
 use commands::{AuditCache, GithubCache, InsightsPrCache, RepoCache, SettingsCache};
-use scanners::codex::Cache as CodexCache;
-use scanners::sessions::Cache as SessionsCache;
 #[cfg(target_os = "macos")]
 use tauri::Emitter;
 use tauri::{Manager, PhysicalPosition, PhysicalSize, WindowEvent};
@@ -127,8 +125,9 @@ pub fn run() {
         .manage(RepoCache::default())
         .manage(AuditCache::default())
         .manage(SettingsCache::default())
-        .manage(SessionsCache::new())
-        .manage(CodexCache::new())
+        // Every agent's session parse caches, shared by the commands and
+        // Share this machine.
+        .manage(lunopeak_core::feeds::SessionCaches::default())
         .manage(lunopeak_core::hub::Hub::new())
         .manage(direct_link::DirectLinks::default())
         .manage(direct_link::Discovery::default())
@@ -294,6 +293,7 @@ pub fn run() {
             commands::open_in_vscode,
             commands::open_in_claude,
             commands::open_in_codex,
+            commands::open_in_agent,
             commands::open_in_cursor,
             commands::open_path_in_editor,
             commands::get_available_editors,
@@ -336,6 +336,8 @@ pub fn run() {
             commands::preview_statusline,
             commands::set_claude_statusline,
             commands::set_codex_statusline,
+            commands::set_grok_statusline,
+            commands::set_antigravity_statusline,
             commands::get_claude_md,
             commands::get_skills,
             commands::read_skill_body,

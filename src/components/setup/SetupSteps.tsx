@@ -118,7 +118,10 @@ export function PrimaryButton({ onClick, children }: { onClick: () => void; chil
 const AGENTS = [
   { id: "claude", key: "claudeCode", name: "Claude Code", source: "Sessions in ~/.claude" },
   { id: "codex", key: "codex", name: "Codex", source: "Sessions in ~/.codex" },
-  { id: "cursor", key: "cursor", name: "Cursor", source: "Chats in the Cursor app" },
+  { id: "cursor", key: "cursor", name: "Grok Build", source: "Chats in the Grok Build (Cursor) app" },
+  { id: "grok", key: "grok", name: "Grok Build CLI", source: "Sessions in ~/.grok" },
+  { id: "copilot", key: "copilot", name: "GitHub Copilot", source: "Sessions in ~/.copilot" },
+  { id: "antigravity", key: "antigravity", name: "Antigravity", source: "Conversations in ~/.gemini" },
 ] as const;
 
 export function AgentsStep({
@@ -149,7 +152,7 @@ export function AgentsStep({
         body={
           found.length || !installed
             ? "Pick the ones you want LunoPeak to watch. You can change this later in Settings."
-            : "LunoPeak didn’t find Claude Code, Codex or Cursor. You can keep going; they’re picked up as soon as you install one."
+            : "LunoPeak didn’t find Claude Code, Codex, Copilot, Grok Build or Antigravity. You can keep going; they’re picked up as soon as you install one."
         }
       />
       {!installed ? (
@@ -216,7 +219,7 @@ export function AgentsStep({
         )
       )}
       <span className="text-xs text-zinc-500 dark:text-zinc-400">
-        Not seeing an agent? LunoPeak supports Claude Code, Codex and Cursor. Install one and it’s
+        Not seeing an agent? LunoPeak supports Claude Code, Codex, Copilot, Grok Build and Antigravity. Install one and it’s
         picked up automatically.
       </span>
     </>

@@ -1,3 +1,5 @@
+import { agentInfo } from "@/lib/agents";
+import { AgentIcon } from "@/components/ui/AgentIcon";
 import { useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Bot, ChevronLeft, ChevronRight, Code2, History, Pause, Play } from "lucide-react";
@@ -11,7 +13,6 @@ import { Card, CardHeader, Mono, Page, PageHeader } from "@/components/ui/Page";
 import { Bone, EmptyState, ErrorState, PageLoading } from "@/components/ui/PageStates";
 import { Button } from "@/components/ui/Button";
 import { Pill } from "@/components/ui/Pill";
-import { ProviderIcon } from "@/components/ui/ProviderIcon";
 import { formatCount, formatUsd, plural } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { shortModel } from "@/components/ui/ContextMeter";
@@ -114,7 +115,7 @@ export function SessionReplayView() {
         <PageHeader above={back} title="Session replay" />
         <ErrorState
           title="Couldn't read this session"
-          body="LunoPeak couldn't open the session's log in ~/.claude/projects."
+          body="LunoPeak couldn't open this session's log. Its agent may have moved or removed it."
           error={detail.error}
           onRetry={() => void detail.refetch()}
         />
@@ -161,13 +162,13 @@ export function SessionReplayView() {
         above={back}
         title={
           <span className="flex min-w-0 items-center gap-2.5">
-            <ProviderIcon provider="claude" size={18} className="text-amber-600 dark:text-amber-400" />
+            <AgentIcon agent={d.agent} size={18} />
             <span className="truncate">{sessionTitle(d)}</span>
           </span>
         }
         lead={
           <>
-            {["Claude", meta.model, meta.repo].filter(Boolean).join(" · ")}
+            {[agentInfo(d.agent ?? "claude").short, meta.model, meta.repo].filter(Boolean).join(" · ")}
             {meta.branch && (
               <>
                 {" · "}

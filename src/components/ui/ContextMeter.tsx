@@ -1,3 +1,5 @@
+import { modelName } from "@/lib/modelNames";
+import { agentInfo } from "@/lib/agents";
 import { formatCount } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { LiveAgent, LiveContext } from "@/types/api";
@@ -7,16 +9,10 @@ export const CONTEXT_WARN_PCT = 70;
 /** Fill at which a session is close to auto-compacting / truncating. */
 export const CONTEXT_DANGER_PCT = 85;
 
-const agentBar: Record<LiveAgent, string> = {
-  claude: "bg-gradient-to-r from-amber-500 to-orange-500",
-  codex: "bg-gradient-to-r from-emerald-500 to-teal-500",
-  cursor: "bg-gradient-to-r from-sky-500 to-blue-500",
-};
-
 function barClass(agent: LiveAgent, pct: number): string {
   if (pct >= CONTEXT_DANGER_PCT) return "bg-gradient-to-r from-rose-500 to-red-500";
   if (pct >= CONTEXT_WARN_PCT) return "bg-gradient-to-r from-amber-400 to-amber-600";
-  return agentBar[agent] ?? agentBar.claude;
+  return agentInfo(agent).accent.bar;
 }
 
 /** Text tone for a context percentage — neutral until it crosses a threshold. */
@@ -77,8 +73,7 @@ export function contextFolder(ctx: LiveContext): string | null {
   return ctx.cwd?.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || null;
 }
 
-/** `claude-opus-5-5-20260901` → `opus-5-5`. Other vendors pass through. */
+/** `claude-opus-5-5-20260901` → "Opus 5.5", `grok-4.7` → "Grok 4.7". */
 export function shortModel(model: string | null): string | null {
-  if (!model) return null;
-  return model.replace(/^claude-/, "").replace(/-\d{8}$/, "");
+  return model ? modelName(model) : null;
 }

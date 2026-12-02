@@ -481,47 +481,61 @@ const MAX_BYTES: u64 = 10_000;
 /// empty `issues` vec so the UI can count them.
 pub fn scan_claude_md_lint(repos: &[(String, String)]) -> Vec<ClaudeMdLintReport> {
     let mut out = Vec::new();
+    // Each agent's project instructions: Claude's, the shared AGENTS.md,
+    // Copilot's and Antigravity's.
+    const FILES: [(&str, &str); 4] = [
+        ("CLAUDE.md", "Claude"),
+        ("AGENTS.md", "each agent's"),
+        (".github/copilot-instructions.md", "Copilot's"),
+        ("GEMINI.md", "Antigravity's"),
+    ];
     for (name, path) in repos {
         let p = Path::new(path);
-        let md_path = p.join("CLAUDE.md");
-        let Ok(body) = fs::read_to_string(&md_path) else {
-            continue;
-        };
-        let bytes = body.len() as u64;
-        let lines = body.lines().count() as u32;
+        for (file, reader) in FILES {
+            let md_path = p.join(file);
+            let Ok(body) = fs::read_to_string(&md_path) else {
+                continue;
+            };
+            let bytes = body.len() as u64;
+            let lines = body.lines().count() as u32;
 
-        let mut issues = Vec::new();
-        if lines > MAX_LINES {
-            issues.push(LintIssue {
+            let mut issues = Vec::new();
+            if lines > MAX_LINES {
+                issues.push(LintIssue {
                 kind: "too-long".into(),
-                message: format!("{lines} lines — Claude truncates after line {MAX_LINES}"),
+                message: if reader == "Claude" {
+                    format!("{lines} lines — Claude truncates after line {MAX_LINES}")
+                } else {
+                    format!("{lines} lines — long instructions crowd out the work in {reader} context")
+                },
             });
-        }
-        if bytes > MAX_BYTES {
-            issues.push(LintIssue {
-                kind: "large-file".into(),
-                message: format!(
-                    "{} — large files slow down context loading",
-                    format_bytes(bytes)
-                ),
-            });
-        }
-        for r in stale_refs(&body, p) {
-            issues.push(LintIssue {
-                kind: "stale-ref".into(),
-                message: format!("References \"{r}\" which doesn't exist"),
-            });
-        }
+            }
+            if bytes > MAX_BYTES {
+                issues.push(LintIssue {
+                    kind: "large-file".into(),
+                    message: format!(
+                        "{} — large files slow down context loading",
+                        format_bytes(bytes)
+                    ),
+                });
+            }
+            for r in stale_refs(&body, p) {
+                issues.push(LintIssue {
+                    kind: "stale-ref".into(),
+                    message: format!("References \"{r}\" which doesn't exist"),
+                });
+            }
 
-        out.push(ClaudeMdLintReport {
-            repo_name: name.clone(),
-            repo_path: path.clone(),
-            path: md_path.to_string_lossy().to_string(),
-            bytes,
-            lines,
-            body,
-            issues,
-        });
+            out.push(ClaudeMdLintReport {
+                repo_name: name.clone(),
+                repo_path: path.clone(),
+                path: md_path.to_string_lossy().to_string(),
+                bytes,
+                lines,
+                body,
+                issues,
+            });
+        }
     }
     // Most issues first, then alphabetical.
     out.sort_by(|a, b| {

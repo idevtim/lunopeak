@@ -211,7 +211,10 @@ function describe(process: string, port: number): { label: string; web: boolean 
   if (/workerd|wrangler/.test(n)) return { label: "Cloudflare Worker (wrangler)", web: true };
   if (/claude/.test(n)) return { label: "Claude Code", web: false };
   if (/codex/.test(n)) return { label: "Codex", web: false };
-  if (/cursor/.test(n)) return { label: "Cursor", web: false };
+  if (/cursor/.test(n)) return { label: "Grok Build", web: false };
+  if (/copilot/.test(n)) return { label: "GitHub Copilot", web: false };
+  if (/grok|agent-host/.test(n)) return { label: "Grok Build CLI", web: false };
+  if (/^agy|antigravity|language_server/.test(n)) return { label: "Antigravity", web: false };
   if (/code helper|electron/.test(n)) return { label: "Editor extension", web: false };
   if (/^(node|bun|deno)/.test(n)) {
     const byPort: Record<number, string> = {

@@ -128,6 +128,8 @@ export const api = {
   openInClaude: (path: string) => call<void>("open_in_claude", { path }),
   openInCodex: (path: string) => call<void>("open_in_codex", { path }),
   openInCursor: (path: string) => call<void>("open_in_cursor", { path }),
+  /** A terminal running the agent's CLI (copilot, grok, agy). */
+  openInAgent: (agent: string, path: string) => call<void>("open_in_agent", { agent, path }),
   openPathInEditor: (path: string, editor: string | null) =>
     call<void>("open_path_in_editor", { path, editor }),
   getAvailableEditors: () =>
@@ -224,6 +226,16 @@ export const api = {
       ...demo.terminalIntegrations,
       claude: { ...demo.terminalIntegrations.claude, installed: enabled },
     }),
+  setGrokStatusline: (enabled: boolean) =>
+    call<TerminalIntegrations>("set_grok_statusline", { enabled }, {
+      ...demo.terminalIntegrations,
+      grok: { ...demo.terminalIntegrations.grok, installed: enabled },
+    }),
+  setAntigravityStatusline: (enabled: boolean) =>
+    call<TerminalIntegrations>("set_antigravity_statusline", { enabled }, {
+      ...demo.terminalIntegrations,
+      antigravity: { ...demo.terminalIntegrations.antigravity, installed: enabled },
+    }),
   setCodexStatusline: (enabled: boolean) =>
     call<TerminalIntegrations>("set_codex_statusline", { enabled }, {
       ...demo.terminalIntegrations,
@@ -289,6 +301,9 @@ export const api = {
       claudeCode: true,
       codex: true,
       cursor: true,
+      copilot: true,
+      grok: true,
+      antigravity: true,
     }),
 
   // Phase 2/3 leftovers

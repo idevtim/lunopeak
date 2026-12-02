@@ -140,7 +140,7 @@ export function MergedPrCard({ title, prs, showRepo }: { title: ReactNode; prs: 
         title={title}
         meta={
           costed.length > 0 && (
-            <span title={`Claude Code spend on the branches of ${plural(costed.length, "pull request")}`}>
+            <span title={`Agent spend on the branches of ${plural(costed.length, "pull request")}`}>
               {formatUsd(spent)} agent spend · {formatUsd(mid ?? 0)} median per PR
             </span>
           )
@@ -214,7 +214,7 @@ function PrCost({ pr, expanded, onToggle }: { pr: MergedPr; expanded: boolean; o
   const n = pr.agentSessions.length;
   if (n === 0) {
     return (
-      <span className="shrink-0 py-2.5 pr-[18px] text-right text-xs text-zinc-400 dark:text-zinc-500" title="No Claude Code sessions on this branch">
+      <span className="shrink-0 py-2.5 pr-[18px] text-right text-xs text-zinc-400 dark:text-zinc-500" title="No agent sessions on this branch">
         —
       </span>
     );
@@ -224,7 +224,7 @@ function PrCost({ pr, expanded, onToggle }: { pr: MergedPr; expanded: boolean; o
       type="button"
       onClick={onToggle}
       aria-expanded={expanded}
-      title={`Claude Code spend on ${pr.headRef}`}
+      title={`Agent spend on ${pr.headRef}`}
       className="flex shrink-0 items-start gap-1.5 self-stretch py-2.5 pl-3 pr-[18px] text-right transition-colors hover:bg-black/[0.025] dark:hover:bg-white/[0.03]"
     >
       <span className="flex flex-col items-end gap-0.5">
@@ -244,7 +244,7 @@ function PrSessions({ pr }: { pr: MergedPr }) {
   return (
     <div className="px-[18px] pb-3 pl-[46px]">
       <p className="m-0 mb-1.5 text-xs text-zinc-500 dark:text-zinc-400">
-        Claude Code sessions on <Mono>{pr.headRef}</Mono> before it merged
+        Agent sessions on <Mono>{pr.headRef}</Mono> before it merged
       </p>
       <ol className="m-0 flex list-none flex-col overflow-hidden rounded-lg border border-black/[0.06] p-0 dark:border-white/[0.08]">
         {pr.agentSessions.map((s, i) => {

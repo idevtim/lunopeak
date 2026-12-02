@@ -103,6 +103,20 @@ pub struct AgentSources {
     /// SQLite-derived composer context % in the Rate-limits row.
     #[serde(default)]
     pub cursor_web: bool,
+    /// GitHub Copilot CLI / desktop app / VS Code agent host (`~/.copilot`).
+    #[serde(default = "default_true")]
+    pub copilot: bool,
+    /// Grok Build's terminal agent (`~/.grok`). The desktop app is `cursor`.
+    #[serde(default = "default_true")]
+    pub grok: bool,
+    /// Google Antigravity (`~/.gemini/antigravity*`).
+    #[serde(default = "default_true")]
+    pub antigravity: bool,
+    /// Opt-in: read Antigravity's plan limits from its running app or IDE,
+    /// whose local server is reached with a token taken from that process's
+    /// command line. Local only, but a step past reading files.
+    #[serde(default)]
+    pub antigravity_limits: bool,
     /// First-run sentinel. False on fresh installs and on settings files
     /// written by builds that predate a given agent. The loader flips it to
     /// true after force-enabling all known agents — this forward-fixes users
@@ -123,6 +137,10 @@ impl Default for AgentSources {
             codex: true,
             cursor: true,
             cursor_web: false,
+            copilot: true,
+            grok: true,
+            antigravity: true,
+            antigravity_limits: false,
             initialized: false,
         }
     }
@@ -139,6 +157,12 @@ pub struct InstalledAgents {
     pub claude_code: bool,
     pub codex: bool,
     pub cursor: bool,
+    #[serde(default)]
+    pub copilot: bool,
+    #[serde(default)]
+    pub grok: bool,
+    #[serde(default)]
+    pub antigravity: bool,
 }
 
 /// Which provider's percent the tray-icon title leads with.
@@ -151,6 +175,8 @@ pub enum TrayPinnedProvider {
     Claude,
     Codex,
     Cursor,
+    Copilot,
+    Antigravity,
 }
 
 /// Which usage window's percent the tray-icon title shows. The 5h session
@@ -258,6 +284,10 @@ impl Default for SidebarPrefs {
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub scan_dirs: Vec<String>,
+    /// Folders inside `scan_dirs` whose repos are skipped (absolute paths),
+    /// e.g. an archive folder inside a master `~/Sites`.
+    #[serde(default)]
+    pub exclude_dirs: Vec<String>,
     pub api_keys: ApiKeys,
     pub default_model: String,
     pub theme: String,
@@ -356,6 +386,7 @@ impl Default for Settings {
         }
         Self {
             scan_dirs,
+            exclude_dirs: Vec::new(),
             api_keys: ApiKeys::default(),
             default_model: "claude-opus-4-8".into(),
             theme: "system".into(),
@@ -559,6 +590,10 @@ pub type SlotSpend = std::collections::BTreeMap<i64, f64>;
 /// Length of a [`SlotSpend`] slot.
 pub const SPEND_SLOT_MS: i64 = 15 * 60 * 1000;
 
+fn default_session_agent() -> String {
+    crate::agents::Agent::Claude.id().to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Session {
@@ -567,6 +602,10 @@ pub struct Session {
     /// or read, never by the scanners themselves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
+    /// Which agent ran it, an `agents::Agent` id. A string rather than the
+    /// enum so a hub can still read sessions from a newer node's agents.
+    #[serde(default = "default_session_agent")]
+    pub agent: String,
     pub id: String,
     pub project_path: Option<String>,
     pub project_name: Option<String>,
@@ -648,6 +687,10 @@ pub struct SessionStats {
 #[serde(rename_all = "camelCase")]
 pub struct ModelUsage {
     pub model: String,
+    /// The agent that ran it: the same model through Copilot and through
+    /// Claude Code is two rows, billed differently.
+    #[serde(default = "default_session_agent")]
+    pub agent: String,
     pub sessions: u32,
     pub cost_usd: f64,
     /// Sum of input + output tokens used for this model.
@@ -762,6 +805,9 @@ pub struct SessionEvent {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionDetail {
+    /// Which agent ran it (`agents::Agent` id).
+    #[serde(default = "default_session_agent")]
+    pub agent: String,
     pub id: String,
     pub project_path: Option<String>,
     pub project_name: Option<String>,
@@ -933,6 +979,25 @@ pub struct LiveContext {
 pub struct TerminalIntegrations {
     pub claude: ClaudeStatusline,
     pub codex: CodexStatusline,
+    /// Grok Build CLI (`[ui.status_line]` in ~/.grok/config.toml).
+    pub grok: CliStatusline,
+    /// Antigravity's `agy` (`statusLine` in its settings.json).
+    pub antigravity: CliStatusline,
+}
+
+/// A CLI whose status line runs one command LunoPeak can point at itself.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CliStatusline {
+    /// The CLI's config folder exists.
+    pub available: bool,
+    /// Its status line runs LunoPeak.
+    pub installed: bool,
+    /// Someone else's status line command, which LunoPeak won't replace.
+    pub other_command: Option<String>,
+    /// Why this copy of the app can't be installed (e.g. run from a DMG).
+    pub blocked_reason: Option<String>,
+    pub config_path: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -975,6 +1040,10 @@ pub struct ActiveProcess {
     pub host: Option<String>,
     pub pid: u32,
     pub name: String,
+    /// The `agents::Agent` id this process belongs to. Absent from older
+    /// nodes, whose rows the UI still maps by `name`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
     pub cwd: Option<String>,
     pub runtime_sec: u64,
     pub memory_kb: u64,
@@ -1020,6 +1089,10 @@ pub struct ConfigArtifact {
     /// "global" | "repo" | "plugin". Plugin artifacts carry the plugin's
     /// short name in `repo_name` and no `repo_path`.
     pub scope: String,
+    /// The agent that reads it (`agents::Agent` id), or "shared" for the
+    /// cross-agent `~/.agents` folders. Absent means Claude Code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1035,6 +1108,9 @@ pub struct HookEntry {
     /// lets the UI open it directly in an editor.
     #[serde(default)]
     pub source_path: Option<String>,
+    /// The agent that runs it (`agents::Agent` id); absent means Claude Code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -1122,6 +1198,12 @@ pub struct RepoSetup {
     pub has_agents_md: bool,
     /// `.cursor/rules/` or a legacy `.cursorrules` file.
     pub has_cursor_rules: bool,
+    /// `.github/copilot-instructions.md` (Copilot).
+    #[serde(default)]
+    pub has_copilot_instructions: bool,
+    /// `GEMINI.md` (Antigravity).
+    #[serde(default)]
+    pub has_gemini_md: bool,
     /// Project-scoped MCP config: `.mcp.json` or `.cursor/mcp.json`.
     pub has_mcp: bool,
 }
@@ -1215,6 +1297,9 @@ pub enum TimelineEvent {
         ts: i64,
         /// Session id — the Replay link's target.
         id: String,
+        /// Which agent ran it.
+        #[serde(default = "default_session_agent")]
+        agent: String,
         /// First prompt, trimmed. None when the transcript has none.
         title: Option<String>,
         project: Option<String>,
@@ -1481,6 +1566,10 @@ pub struct UsageWindow {
     /// fill, so the UI says "No limit" rather than "—".
     #[serde(default)]
     pub unlimited: bool,
+    /// What the UI calls this window when it isn't the slot's usual 5-hour /
+    /// weekly one: Copilot's "This month", an Antigravity quota group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 /// A weekly cap scoped to one model family (today: Fable), reported by
@@ -1655,6 +1744,29 @@ pub struct SetupOverview {
     pub mcp_servers: Vec<McpServerEntry>,
     pub plugins: Vec<PluginEntry>,
     pub repos: Vec<RepoSetup>,
+    /// Summary cards for Copilot, Grok Build CLI and Antigravity, whose
+    /// settings are spread over several files.
+    #[serde(default)]
+    pub others: Vec<AgentSetupCard>,
+}
+
+/// One agent's setup at a glance: where it keeps its settings and a few
+/// counted facts.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentSetupCard {
+    /// `agents::Agent` id.
+    pub agent: String,
+    /// The file or folder "Open" shows.
+    pub path: String,
+    pub rows: Vec<SetupRow>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupRow {
+    pub label: String,
+    pub value: String,
 }
 
 // ── Repos overview (rich list with last commit, sparkline, skill count) ─

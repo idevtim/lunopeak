@@ -1,13 +1,13 @@
 import { Fragment, useEffect, useState } from "react";
 import { useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, RefreshCw } from "lucide-react";
+import { AlertTriangle, ChevronDown, RefreshCw } from "lucide-react";
 import { Card } from "@/components/ui/Page";
 import { Pill, type PillTone } from "@/components/ui/Pill";
 import { Button } from "@/components/ui/Button";
 import { ProviderIcon } from "@/components/ui/ProviderIcon";
 import { describeInstalledAgents, useInstalledAgents } from "@/hooks/useInstalledAgents";
 import { useOnline } from "@/hooks/useOnline";
-import { formatCount, formatUsd } from "@/lib/format";
+import { formatCount } from "@/lib/format";
 import { queries } from "@/lib/queries";
 import { api } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
@@ -15,12 +15,14 @@ import { toast } from "@/stores/toastStore";
 import type { ProviderStatus, ProviderUsage, UsageNotice, UsageWindow } from "@/types/api";
 import {
   type Accent,
+  hasData,
+  windowTooltip,
   providerAccent,
   providerAccentSecondary,
   providerLabel,
   useNow,
 } from "@/views/tray-panel/shared";
-import { providerStatus, resetLabel, type Status } from "@/views/tray-panel/TrayPanelView";
+import { headline, providerStatus, resetLabel, type Status } from "@/views/tray-panel/TrayPanelView";
 
 const STATUS_PILL: Record<Status, { label: string; tone: PillTone }> = {
   healthy: { label: "Healthy", tone: "green" },
@@ -29,8 +31,9 @@ const STATUS_PILL: Record<Status, { label: string; tone: PillTone }> = {
 };
 
 /**
- * Home's plan limits: per provider, a status pill plus "This session" /
- * "This week" meters. Same thresholds and wording as the menu bar panel.
+ * Home's plan limits: one line per provider (its fullest window, as in the
+ * menu bar), opening into a status pill plus every meter. One at 70%+ opens
+ * on its own. Same thresholds and wording as the menu bar panel.
  */
 export function PlanLimitsCard({ id, className }: { id?: string; className?: string }) {
   const online = useOnline();
@@ -69,17 +72,13 @@ export function PlanLimitsCard({ id, className }: { id?: string; className?: str
               ? "You're offline. Plan limits come back when you reconnect."
               : describeInstalledAgents(installed)
                 ? `Turn on ${describeInstalledAgents(installed)} in Settings to see plan limits here.`
-                : "Install Claude Code, Codex or Cursor to see plan limits here."}
+                : "Install Claude Code, Codex, Copilot, Antigravity or Grok Build to see plan limits here."}
         </p>
       ) : (
         providers.map((p, i) => (
           <Fragment key={p.provider}>
             {i > 0 && <div className="h-px bg-black/[0.05] dark:bg-white/[0.06]" />}
-            {p.provider === "cursor" ? (
-              <CursorRow usage={p} service={statusByProvider.get(p.provider)} />
-            ) : (
-              <ProviderBlock usage={p} service={statusByProvider.get(p.provider)} />
-            )}
+            <ProviderRow usage={p} service={statusByProvider.get(p.provider)} />
           </Fragment>
         ))
       )}
@@ -96,7 +95,66 @@ function ProviderChip({ provider }: { provider: ProviderUsage["provider"] }) {
   );
 }
 
-function ProviderBlock({ usage, service }: { usage: ProviderUsage; service?: ProviderStatus }) {
+/** One line: chip, name, plan and caption, a bar and the percent. Click for
+ *  every meter. */
+function ProviderRow({ usage, service }: { usage: ProviderUsage; service?: ProviderStatus }) {
+  const [open, setOpen] = useState(false);
+  const status = providerStatus(usage);
+  const pressing = status === "close" || status === "out";
+  if (open || pressing) {
+    return (
+      <ProviderBlock usage={usage} service={service} onCollapse={pressing ? undefined : () => setOpen(false)} />
+    );
+  }
+  const name = providerLabel(usage.provider);
+  const { pct, caption } = headline(usage);
+  return (
+    <button
+      type="button"
+      onClick={() => setOpen(true)}
+      aria-expanded={false}
+      title={`Show every ${name} limit`}
+      className="-mx-2 flex items-center gap-2 rounded-lg px-2 py-1 text-left transition-colors hover:bg-black/[0.03] dark:hover:bg-white/[0.04]"
+    >
+      <ProviderChip provider={usage.provider} />
+      {/* Name and plan, then the caption under them, as in the menu bar. */}
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex min-w-0 items-baseline gap-1.5">
+          <span className="shrink-0 text-[13px] font-semibold text-zinc-900 dark:text-zinc-100">{name}</span>
+          <span className="truncate text-xs text-zinc-500 dark:text-zinc-400">
+            {usage.plan ? `${capitalize(usage.plan)} plan` : null}
+            <ServiceNote service={service} />
+          </span>
+        </span>
+        <span title={caption} className="line-clamp-2 text-xs leading-snug text-zinc-500 dark:text-zinc-400">
+          {caption}
+        </span>
+      </span>
+      <span className="h-1.5 w-[90px] shrink-0 overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/[0.06]">
+        {pct != null && (
+          <span
+            className={cn("block h-full rounded-full transition-[width] duration-500", providerAccent(usage.provider).bar)}
+            style={{ width: `${Math.max(pct, 1.5)}%` }}
+          />
+        )}
+      </span>
+      <span className="w-10 shrink-0 text-right text-[13px] font-semibold tabular-nums text-zinc-900 dark:text-zinc-100">
+        {pct != null ? `${Math.round(pct)}%` : "—"}
+      </span>
+      <ChevronDown size={14} strokeWidth={2} className="shrink-0 text-zinc-400" />
+    </button>
+  );
+}
+
+function ProviderBlock({
+  usage,
+  service,
+  onCollapse,
+}: {
+  usage: ProviderUsage;
+  service?: ProviderStatus;
+  onCollapse?: () => void;
+}) {
   const name = providerLabel(usage.provider);
   const status = providerStatus(usage);
   return (
@@ -109,27 +167,41 @@ function ProviderBlock({ usage, service }: { usage: ProviderUsage; service?: Pro
           <ServiceNote service={service} />
         </span>
         {status && <Pill tone={STATUS_PILL[status].tone}>{STATUS_PILL[status].label}</Pill>}
+        {onCollapse && (
+          <button
+            type="button"
+            aria-expanded
+            title={`Fold ${name} back to one line`}
+            aria-label={`Fold ${name} back to one line`}
+            onClick={onCollapse}
+            className="-mr-1 grid size-[22px] shrink-0 place-items-center rounded-md text-zinc-500 transition hover:bg-black/[0.06] hover:text-zinc-700 dark:text-zinc-400 dark:hover:bg-white/[0.08] dark:hover:text-zinc-200"
+          >
+            <ChevronDown size={14} strokeWidth={2} className="rotate-180" />
+          </button>
+        )}
       </div>
       <div className="grid grid-cols-2 gap-4">
         <Meter
-          label="This session"
+          label={usage.fiveHour.label ?? "This session"}
           usage={usage.fiveHour}
           accent={providerAccent(usage.provider)}
-          tooltip={`Rolling 5-hour window tied to your ${name} plan's session limit.`}
+          tooltip={windowTooltip(usage.fiveHour, name) ?? `Rolling 5-hour window tied to your ${name} plan's session limit.`}
         />
-        <Meter
-          label="This week"
-          usage={usage.weekly}
-          accent={providerAccentSecondary(usage.provider)}
-          tooltip={`Rolling 7-day window tied to your ${name} plan's weekly limit. It won't match the Costs page's "Last 7 days", which counts calendar days across all tools.`}
-        />
+        {hasData(usage.weekly) && (
+          <Meter
+            label={usage.weekly.label ?? "This week"}
+            usage={usage.weekly}
+            accent={providerAccentSecondary(usage.provider)}
+            tooltip={windowTooltip(usage.weekly, name) ?? `Rolling 7-day window tied to your ${name} plan's weekly limit. It won't match the Costs page's "Last 7 days", which counts calendar days across all tools.`}
+          />
+        )}
         {(usage.modelLimits ?? []).map((l) => (
           <Meter
-            key={l.model}
-            label={`This week · ${l.model}`}
+            key={l.window.label ?? l.model}
+            label={l.window.label ?? `This week · ${l.model}`}
             usage={l.window}
             accent={providerAccentSecondary(usage.provider)}
-            tooltip={`A separate weekly limit for ${l.model} models. It fills on its own and can run out before the all-models week${l.isActive ? ", and it's the limit holding your account right now" : ""}.`}
+            tooltip={windowTooltip(l.window, name) ?? `A separate weekly limit for ${l.model} models. It fills on its own and can run out before the all-models week${l.isActive ? ", and it's the limit holding your account right now" : ""}.`}
           />
         ))}
       </div>
@@ -178,47 +250,6 @@ function Meter({
         )}
       </div>
       <span className="truncate text-[11.5px] text-zinc-500 dark:text-zinc-400">{caption || " "}</span>
-    </div>
-  );
-}
-
-function CursorRow({ usage, service }: { usage: ProviderUsage; service?: ProviderStatus }) {
-  const w = usage.fiveHour;
-  const pct = w.usedPercent != null ? Math.max(0, Math.min(100, w.usedPercent)) : null;
-  // With the cursor.com read on, the headline is plan usage for the billing
-  // period; otherwise it's the most active chat's context fill.
-  const plan = w.resetsAt != null;
-  const caption =
-    pct == null
-      ? "Send a message in Cursor to see how full the chat is"
-      : plan
-        ? `${Math.round(pct)}% of this billing period's plan used`
-        : `Current chat is ${Math.round(pct)}% full`;
-  return (
-    <div className="flex flex-col gap-2">
-      <div className="flex items-center gap-2">
-        <ProviderChip provider="cursor" />
-        <span className="text-[13px] font-semibold text-zinc-900 dark:text-zinc-100">Cursor</span>
-        <span className="min-w-0 flex-1 truncate text-xs text-zinc-500 dark:text-zinc-400">
-          {[
-            usage.plan ? `${capitalize(usage.plan)} plan` : null,
-            caption,
-            plan && usage.weekly.costUsd > 0 ? `${formatUsd(usage.weekly.costUsd, true)} on-demand` : null,
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-          <ServiceNote service={service} />
-        </span>
-        <span className="h-1.5 w-[90px] shrink-0 overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/[0.06]">
-          {pct != null && (
-            <span
-              className={cn("block h-full rounded-full", providerAccent("cursor").bar)}
-              style={{ width: `${Math.max(pct, 1.5)}%` }}
-            />
-          )}
-        </span>
-      </div>
-      {usage.notice && <NoticeLine notice={usage.notice} />}
     </div>
   );
 }

@@ -10,6 +10,7 @@ import { useWindowDrag } from "@/hooks/useWindowDrag";
 import { useUpdateSettings } from "@/hooks/useUpdateSettings";
 import { usePaletteStore } from "@/stores/paletteStore";
 import { ProviderIcon } from "@/components/ui/ProviderIcon";
+import { AGENT_IDS } from "@/lib/agents";
 import { providerAccent, providerLabel } from "@/views/tray-panel/shared";
 import type { ProviderUsage, Settings, UsageProvider } from "@/types/api";
 
@@ -246,9 +247,12 @@ interface UsageRow {
   resetsAt: number | null;
 }
 
-/** The higher of a provider's session and weekly percent, with that window's reset. */
+/** The fullest of a provider's windows (session, weekly, and any per-model or
+ *  per-group ones), with that window's reset. */
 function usageRow(p: ProviderUsage): UsageRow | null {
-  const windows = [p.fiveHour, p.weekly].filter((w) => w.usedPercent != null);
+  const windows = [p.fiveHour, p.weekly, ...(p.modelLimits ?? []).map((l) => l.window)].filter(
+    (w) => w.usedPercent != null,
+  );
   if (windows.length === 0) return null;
   const top = windows.reduce((a, b) => ((b.usedPercent ?? 0) > (a.usedPercent ?? 0) ? b : a));
   return { provider: p.provider, pct: Math.round(top.usedPercent ?? 0), resetsAt: top.resetsAt };
@@ -258,10 +262,13 @@ const trackedKey: Record<UsageProvider, keyof Settings["agents"]> = {
   claude: "claudeCode",
   codex: "codex",
   cursor: "cursor",
+  copilot: "copilot",
+  antigravity: "antigravity",
 };
 
 /**
- * One row per tracked agent, closest to its limit first. Folds away (grid
+ * One row per tracked agent, in the registry's order (Claude, Codex,
+ * Grok Build, Copilot, Antigravity) so rows don't jump around. Folds away (grid
  * rows 1fr → 0fr) on Home, when set to Off, or — in "close" mode — while
  * nothing is at 70%+.
  */
@@ -280,12 +287,12 @@ function PlanUsageCard({
     .filter((p) => settings?.agents[trackedKey[p.provider]] ?? true)
     .map(usageRow)
     .filter((r): r is UsageRow => r !== null)
-    .sort((a, b) => b.pct - a.pct);
+    .sort((a, b) => AGENT_IDS.indexOf(a.provider) - AGENT_IDS.indexOf(b.provider));
   const anyClose = rows.some((r) => r.pct >= CLOSE_PCT);
   const show =
     visible && rows.length > 0 && mode !== "off" && (mode === "always" || anyClose);
 
-  const top = rows[0];
+  const top = rows.reduce<UsageRow | undefined>((max, r) => (!max || r.pct > max.pct ? r : max), undefined);
   const caption =
     top && top.pct >= CLOSE_PCT && top.resetsAt
       ? `${providerLabel(top.provider)} resets in ${formatTimeUntil(top.resetsAt)}`
@@ -325,7 +332,9 @@ function PlanUsageCard({
                 }}
               >
                 <ProviderIcon provider={r.provider} size={12} className={accent.text} />
-                <span className="w-[46px]">{providerLabel(r.provider)}</span>
+                <span className="w-[66px] shrink-0 truncate whitespace-nowrap" title={providerLabel(r.provider)}>
+                  {providerLabel(r.provider)}
+                </span>
                 <span className="h-1 flex-1 overflow-hidden rounded-full bg-black/[0.07] dark:bg-white/[0.08]">
                   <span
                     className={cn("block h-full rounded-full transition-[width] duration-600 ease-[cubic-bezier(.2,.8,.2,1)]", accent.bar)}

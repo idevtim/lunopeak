@@ -1,3 +1,6 @@
+import { AgentIcon } from "@/components/ui/AgentIcon";
+import { AGENT_IDS, AGENTS } from "@/lib/agents";
+import { canReplay, openSession } from "@/lib/sessionNav";
 import { MachinePill } from "@/components/ui/MachinePill";
 import { useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -10,13 +13,12 @@ import { EmptyState, ErrorState } from "@/components/ui/PageStates";
 import { Pill } from "@/components/ui/Pill";
 import { Segmented } from "@/components/ui/Segmented";
 import { Button } from "@/components/ui/Button";
-import { ProviderIcon } from "@/components/ui/ProviderIcon";
 import { formatUsd, plural } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { toast } from "@/stores/toastStore";
 import type { Session } from "@/types/api";
 import { SessionsSkeleton } from "./SessionsSkeleton";
-import { dayLabel, friendlyModel, sessionMeta, sessionTitle, shortDuration } from "./sessionFormat";
+import { modelFamily } from "@/lib/modelNames";
+import { dayLabel, sessionMeta, sessionTitle, shortDuration } from "./sessionFormat";
 
 type Range = "7" | "30" | "all";
 
@@ -31,6 +33,7 @@ const DAY_MS = 86_400_000;
 // can't be typed into a name, so these never collide with one.
 const ALL_MACHINES = "\u0000all";
 const THIS_MACHINE = "\u0000local";
+const ALL_AGENTS = "\u0000agents";
 const PAGE_SIZE = 60;
 
 export function SessionsView() {
@@ -41,6 +44,7 @@ export function SessionsView() {
   const remoteQ = useQuery(queries.remoteSessions);
   const remoteLive = useQuery({ ...queries.remoteLive, refetchInterval: 10_000 });
   const [machine, setMachine] = useState<string>(ALL_MACHINES);
+  const [agent, setAgent] = useState<string>(ALL_AGENTS);
   const { navigateTo } = useHashRoute();
   const [range, setRange] = useState<Range>("30");
   const [search, setSearch] = useState("");
@@ -58,12 +62,21 @@ export function SessionsView() {
   const shownMachine = machine === ALL_MACHINES || machine === THIS_MACHINE || hosts.includes(machine)
     ? machine
     : ALL_MACHINES;
+  // Agents with sessions, in registry order; the filter only shows for two+.
+  const agents = useMemo(() => {
+    const present = new Set(merged.map((s) => s.agent ?? "claude"));
+    return AGENT_IDS.filter((a) => present.has(a));
+  }, [merged]);
+  const shownAgent = agent === ALL_AGENTS || (agents as string[]).includes(agent) ? agent : ALL_AGENTS;
   const all = useMemo(
     () =>
-      shownMachine === ALL_MACHINES
-        ? merged
-        : merged.filter((s) => (shownMachine === THIS_MACHINE ? !s.host : s.host === shownMachine)),
-    [merged, shownMachine],
+      merged.filter(
+        (s) =>
+          (shownMachine === ALL_MACHINES ||
+            (shownMachine === THIS_MACHINE ? !s.host : s.host === shownMachine)) &&
+          (shownAgent === ALL_AGENTS || (s.agent ?? "claude") === shownAgent),
+      ),
+    [merged, shownMachine, shownAgent],
   );
   const inRange = useMemo(() => {
     if (range === "all") return all;
@@ -88,7 +101,6 @@ export function SessionsView() {
       // Session id → subagents it has running right now.
       new Map(
         [...(live.data ?? []), ...(remoteLive.data?.contexts ?? [])]
-          .filter((c) => c.agent === "claude")
           .map((c) => [c.sessionId, c.subagentsRunning] as const),
       ),
     [live.data, remoteLive.data],
@@ -104,7 +116,7 @@ export function SessionsView() {
         <PageHeader title="Sessions" />
         <ErrorState
           title="Couldn't read your session logs"
-          body="LunoPeak couldn't open ~/.claude/projects. It may have moved, or LunoPeak needs Full Disk Access."
+          body="LunoPeak couldn't read your agents' session logs (~/.claude, ~/.codex, ~/.copilot, ~/.grok, ~/.gemini). One may have moved, or LunoPeak needs Full Disk Access."
           error={sessionsQ.error}
           onRetry={() => void sessionsQ.refetch()}
         />
@@ -175,6 +187,22 @@ export function SessionsView() {
                 className="min-w-0 flex-1 bg-transparent text-[13px] text-zinc-900 placeholder:text-zinc-400 focus:outline-none dark:text-zinc-100"
               />
             </label>
+            {agents.length > 1 && (
+              <div className="mt-2 flex">
+                <Segmented
+                  ariaLabel="Agent"
+                  value={shownAgent}
+                  options={[
+                    { value: ALL_AGENTS, label: "All agents" },
+                    ...agents.map((a) => ({ value: a, label: AGENTS[a].short })),
+                  ]}
+                  onChange={(a) => {
+                    setAgent(a);
+                    setLimit(PAGE_SIZE);
+                  }}
+                />
+              </div>
+            )}
           </div>
 
           {listed.length === 0 ? (
@@ -196,14 +224,7 @@ export function SessionsView() {
                       session={s}
                       running={running.has(s.id)}
                       subagentsRunning={running.get(s.id) ?? 0}
-                      onOpen={() =>
-                        s.host
-                          ? toast.info(
-                              `This session ran on ${s.host}`,
-                              "Its transcript stays on that machine, so it can't be replayed here.",
-                            )
-                          : navigateTo("session-replay", { id: s.id })
-                      }
+                      onOpen={() => openSession(s, (id) => navigateTo("session-replay", { id }))}
                     />
                   ))}
                 </div>
@@ -232,8 +253,9 @@ export function SessionsView() {
 
 function Lead({ sessions, all, range }: { sessions: Session[]; all: Session[]; range: Range }) {
   const n = sessions.length;
-  // Other machines' sessions don't replay here (their transcripts stay put).
-  const hint = all.some((s) => !s.host) ? " Click one to replay it." : "";
+  // Other machines' sessions don't replay here (their transcripts stay put),
+  // and only Claude Code's transcripts replay.
+  const hint = all.some(canReplay) ? " Click one to replay it." : "";
   if (range === "all") {
     const first = Math.min(...all.map((s) => s.startTs));
     const since = new Date(first).toLocaleDateString(undefined, {
@@ -281,7 +303,7 @@ function SessionRow({
       onClick={onOpen}
       className="grid grid-cols-[22px_minmax(0,1fr)_70px_64px_60px_14px] items-center gap-3 border-t border-black/[0.04] px-[18px] py-[9px] text-left transition-colors hover:bg-black/[0.025] dark:border-white/[0.05] dark:hover:bg-white/[0.03]"
     >
-      <ProviderIcon provider="claude" size={14} className="text-amber-600 dark:text-amber-400" />
+      <AgentIcon agent={s.agent} size={14} />
       <span className="flex min-w-0 flex-col gap-px">
         <span className="flex min-w-0 items-center gap-[7px] text-[13.5px] text-zinc-900 dark:text-zinc-100">
           <span className="truncate">{title}</span>
@@ -331,7 +353,7 @@ function SessionRow({
       >
         {s.costUsd > 0 ? formatUsd(s.costUsd) : "—"}
       </span>
-      {s.host ? <span /> : <ChevronRight size={12} strokeWidth={2.25} className="text-zinc-400" />}
+      {canReplay(s) ? <ChevronRight size={12} strokeWidth={2.25} className="text-zinc-400" /> : <span />}
     </button>
   );
 }
@@ -485,7 +507,7 @@ function ModelsShare({ sessions }: { sessions: Session[] }) {
     for (const s of sessions) {
       if (!s.model) continue;
       // Collapse versions so the bar stays readable: "Opus 4.7" → "Opus".
-      const family = friendlyModel(s.model).split(" ")[0];
+      const family = modelFamily(s.model);
       counts.set(family, (counts.get(family) ?? 0) + 1);
     }
     const total = [...counts.values()].reduce((a, b) => a + b, 0);

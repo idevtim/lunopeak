@@ -148,9 +148,16 @@ const MODELS = [
   "claude-fable-5-2",
   "claude-sonnet-5",
   "claude-sonnet-4-6",
-  "gpt-5-codex",
   "claude-haiku-4-5",
 ];
+
+/** The model each non-Claude agent's demo sessions ran. */
+const AGENT_MODELS = {
+  codex: "gpt-5.6-luna",
+  copilot: "claude-sonnet-5.5",
+  grok: "grok-4.7",
+  antigravity: "gemini-4-hydrogen-high",
+} as const;
 
 const SESSION_PROMPTS = [
   "Refactor the cost breakdown view to share its header with the dashboard.",
@@ -172,12 +179,15 @@ export const sessions: Session[] = Array.from({ length: 12 }, (_, i) => {
   // Session timestamps are epoch ms, like the real scanner's.
   const startTs = (NOW - i * 5 * HOUR - 17 * MIN) * 1000;
   const dur = (12 * MIN + (i * 73) % (45 * MIN)) * 1000;
+  // A mix of agents, so browser mode shows every icon and filter.
+  const agent = (["claude", "claude", "codex", "claude", "copilot", "grok", "claude", "antigravity"] as const)[i % 8];
   return {
+    agent,
     id: `sess-${i + 1}`,
     projectPath: repoPath(repo.name),
     projectName: repo.name,
     branch: repo.branch,
-    model: MODELS[i % MODELS.length],
+    model: agent === "claude" ? MODELS[i % MODELS.length] : AGENT_MODELS[agent],
     startTs,
     endTs: startTs + dur,
     messageCount: 14 + (i * 7) % 60,
@@ -230,19 +240,23 @@ export const sessionStats: SessionStats = {
   byModel: [
     // cacheReadSavingsUsd is $0.60 per 1M cached tokens on Fable 5.2 and
     // $0.20 per 1M on Opus 5.5; zero everywhere else.
-    { model: "claude-opus-5",      sessions: 40, costUsd:  46.00, tokens:  9_000_000, cacheReadTokens: 7_400_000, cacheReadSavingsUsd: 0 },
-    { model: "claude-opus-5-5",    sessions: 24, costUsd:  22.00, tokens:  5_200_000, cacheReadTokens: 4_100_000, cacheReadSavingsUsd: 0.82 },
-    { model: "claude-fable-5-2",   sessions: 12, costUsd:  50.48, tokens:  2_900_000, cacheReadTokens: 4_600_000, cacheReadSavingsUsd: 2.76 },
-    { model: "claude-sonnet-5",    sessions: 31, costUsd:  45.80, tokens:  5_800_000, cacheReadTokens: 3_500_000, cacheReadSavingsUsd: 0 },
-    { model: "claude-sonnet-4-6",  sessions: 17, costUsd:  24.40, tokens:  3_100_000, cacheReadTokens: 2_200_000, cacheReadSavingsUsd: 0 },
-    { model: "gpt-5-codex",        sessions: 22, costUsd:  34.50, tokens:  2_700_000, cacheReadTokens: 900_000, cacheReadSavingsUsd: 0 },
-    { model: "claude-haiku-4-5",   sessions:  8, costUsd:   9.70, tokens:    600_000, cacheReadTokens: 100_000, cacheReadSavingsUsd: 0 },
+    { model: "claude-opus-5", agent: "claude",      sessions: 40, costUsd:  46.00, tokens:  9_000_000, cacheReadTokens: 7_400_000, cacheReadSavingsUsd: 0 },
+    { model: "claude-opus-5-5", agent: "claude",    sessions: 24, costUsd:  22.00, tokens:  5_200_000, cacheReadTokens: 4_100_000, cacheReadSavingsUsd: 0.82 },
+    { model: "claude-fable-5-2", agent: "claude",   sessions: 12, costUsd:  50.48, tokens:  2_900_000, cacheReadTokens: 4_600_000, cacheReadSavingsUsd: 2.76 },
+    { model: "claude-sonnet-5", agent: "claude",    sessions: 31, costUsd:  45.80, tokens:  5_800_000, cacheReadTokens: 3_500_000, cacheReadSavingsUsd: 0 },
+    { model: "claude-sonnet-4-6", agent: "claude",  sessions: 17, costUsd:  24.40, tokens:  3_100_000, cacheReadTokens: 2_200_000, cacheReadSavingsUsd: 0 },
+    { model: "gpt-5-codex", agent: "codex",        sessions: 22, costUsd:  34.50, tokens:  2_700_000, cacheReadTokens: 900_000, cacheReadSavingsUsd: 0 },
+    { model: "claude-haiku-4-5", agent: "claude",   sessions:  8, costUsd:   9.70, tokens:    600_000, cacheReadTokens: 100_000, cacheReadSavingsUsd: 0 },
+    { model: "claude-sonnet-5.5", agent: "copilot", sessions: 9, costUsd: 6.20, tokens: 1_400_000, cacheReadTokens: 800_000, cacheReadSavingsUsd: 0 },
+    { model: "grok-4.7", agent: "grok", sessions: 6, costUsd: 3.10, tokens: 1_100_000, cacheReadTokens: 300_000, cacheReadSavingsUsd: 0 },
+    { model: "gemini-4-hydrogen-high", agent: "antigravity", sessions: 5, costUsd: 2.40, tokens: 900_000, cacheReadTokens: 200_000, cacheReadSavingsUsd: 0 },
   ],
 };
 
 export const sessionDetail = (id: string): SessionDetail => {
   const base = sessions.find((s) => s.id === id) ?? sessions[0];
   return {
+    agent: base.agent,
     id: base.id,
     projectPath: base.projectPath,
     projectName: base.projectName,
@@ -505,7 +519,9 @@ export function repoCostDetail(repoKey: string) {
 
 // ---- Live -------------------------------------------------------------
 
-const LIVE_TOOLS: { tool: string; summary: string; agent: "claude" | "codex" | "cursor" }[] = [
+type DemoLiveAgent = "claude" | "codex" | "cursor" | "copilot" | "grok" | "antigravity";
+
+const LIVE_TOOLS: { tool: string; summary: string; agent: DemoLiveAgent }[] = [
   { tool: "Read",   summary: "src/views/costs/CostsView.tsx",            agent: "claude" },
   { tool: "Edit",   summary: "src/lib/tauri.ts:42",                      agent: "claude" },
   { tool: "Bash",   summary: "npm run typecheck",                        agent: "claude" },
@@ -516,18 +532,30 @@ const LIVE_TOOLS: { tool: string; summary: string; agent: "claude" | "codex" | "
   { tool: "Edit",   summary: "content/intro.md:14",                      agent: "cursor" },
   { tool: "Read",   summary: "content/quickstart.md",                    agent: "cursor" },
   { tool: "Edit",   summary: "src/components/Hero.tsx:88",               agent: "cursor" },
+  { tool: "Bash",   summary: "./gradlew test",                           agent: "copilot" },
+  { tool: "Edit",   summary: "app/src/main/java/Sync.kt:120",            agent: "copilot" },
+  { tool: "Grep",   summary: "parseArgs",                                agent: "grok" },
+  { tool: "Edit",   summary: "src/cli/flags.rs:58",                      agent: "grok" },
+  { tool: "Read",   summary: "tokens/color.json",                        agent: "antigravity" },
+  { tool: "Edit",   summary: "src/components/Button.tsx:31",             agent: "antigravity" },
 ];
 
-const LIVE_AGENT_SESSIONS: Record<"claude" | "codex" | "cursor", string> = {
+const LIVE_AGENT_SESSIONS: Record<DemoLiveAgent, string> = {
   claude: "sess-live-1",
   codex:  "sess-live-2",
   cursor: "sess-live-3",
+  copilot: "sess-live-4",
+  grok: "sess-live-5",
+  antigravity: "sess-live-6",
 };
 
-const LIVE_AGENT_CWD: Record<"claude" | "codex" | "cursor", string> = {
+const LIVE_AGENT_CWD: Record<DemoLiveAgent, string> = {
   claude: repoPath("northstar-web"),
   codex:  repoPath("atlas-api"),
   cursor: repoPath("compass-docs"),
+  copilot: repoPath("harbor-mobile"),
+  grok: repoPath("lighthouse-cli"),
+  antigravity: repoPath("signal-design-system"),
 };
 
 /** Two subagents under the Claude session: one still exploring, one done. */
@@ -626,6 +654,42 @@ export const liveActivity: LiveActivity = {
       agent: "cursor",
       subagents: [],
     },
+    {
+      sessionId: "sess-live-4",
+      cwd: repoPath("harbor-mobile"),
+      lastTs: (NOW - 76) * 1000,
+      lastTool: "Bash",
+      lastSummary: "./gradlew test",
+      todos: [
+        { content: "Find the offline sync crash", status: "completed"   },
+        { content: "Retry failed uploads",        status: "in_progress" },
+      ],
+      agent: "copilot",
+      subagents: [],
+    },
+    {
+      sessionId: "sess-live-5",
+      cwd: repoPath("lighthouse-cli"),
+      lastTs: (NOW - 100) * 1000,
+      lastTool: "Grep",
+      lastSummary: "parseArgs",
+      todos: [],
+      agent: "grok",
+      subagents: [],
+    },
+    {
+      sessionId: "sess-live-6",
+      cwd: repoPath("signal-design-system"),
+      lastTs: (NOW - 124) * 1000,
+      lastTool: "Read",
+      lastSummary: "tokens/color.json",
+      todos: [
+        { content: "Move buttons to the new tokens", status: "in_progress" },
+        { content: "Check dark mode contrast",       status: "pending"     },
+      ],
+      agent: "antigravity",
+      subagents: [],
+    },
   ],
 };
 
@@ -652,6 +716,30 @@ export const activeProcesses: ActiveProcess[] = [
     cwd: repoPath("compass-docs"),
     runtimeSec: 11 * MIN + 47,
     memoryKb: 392_000,
+  },
+  {
+    pid: 42_310,
+    name: "copilot",
+    agent: "copilot",
+    cwd: repoPath("harbor-mobile"),
+    runtimeSec: 26 * MIN + 5,
+    memoryKb: 268_000,
+  },
+  {
+    pid: 42_377,
+    name: "grok",
+    agent: "grok",
+    cwd: repoPath("lighthouse-cli"),
+    runtimeSec: 7 * MIN + 41,
+    memoryKb: 221_000,
+  },
+  {
+    pid: 42_455,
+    name: "agy",
+    agent: "antigravity",
+    cwd: repoPath("signal-design-system"),
+    runtimeSec: 14 * MIN + 9,
+    memoryKb: 254_000,
   },
 ];
 
@@ -698,6 +786,48 @@ export const liveContexts: LiveContext[] = [
     lastTs: (NOW - 22) * 1000,
     subagentsRunning: 0,
   },
+  {
+    agent: "copilot",
+    sessionId: "sess-live-4",
+    pid: 42_310,
+    name: "Retry failed offline uploads",
+    cwd: repoPath("harbor-mobile"),
+    model: "claude-sonnet-5.5",
+    usedTokens: 61_200,
+    windowTokens: 936_000,
+    usedPercent: 6.54,
+    status: "busy",
+    lastTs: (NOW - 76) * 1000,
+    subagentsRunning: 0,
+  },
+  {
+    agent: "grok",
+    sessionId: "sess-live-5",
+    pid: 42_377,
+    name: "Add a --json flag",
+    cwd: repoPath("lighthouse-cli"),
+    model: "grok-4.7",
+    usedTokens: 133_100,
+    windowTokens: 256_000,
+    usedPercent: 52,
+    status: "idle",
+    lastTs: (NOW - 100) * 1000,
+    subagentsRunning: 0,
+  },
+  {
+    agent: "antigravity",
+    sessionId: "sess-live-6",
+    pid: 42_455,
+    name: "Button token migration",
+    cwd: repoPath("signal-design-system"),
+    model: "gemini-4-hydrogen-high",
+    usedTokens: 188_700,
+    windowTokens: 1_048_576,
+    usedPercent: 18,
+    status: "busy",
+    lastTs: (NOW - 124) * 1000,
+    subagentsRunning: 0,
+  },
 ];
 
 export const terminalIntegrations: TerminalIntegrations = {
@@ -715,6 +845,20 @@ export const terminalIntegrations: TerminalIntegrations = {
     installed: false,
     currentItems: [],
     configPath: "~/.codex/config.toml",
+  },
+  grok: {
+    available: true,
+    installed: false,
+    otherCommand: null,
+    blockedReason: null,
+    configPath: "/Users/timothy/.grok/config.toml",
+  },
+  antigravity: {
+    available: true,
+    installed: false,
+    otherCommand: null,
+    blockedReason: null,
+    configPath: "/Users/timothy/.gemini/antigravity-cli/settings.json",
   },
 };
 
@@ -999,6 +1143,36 @@ export const setupOverview: SetupOverview = {
     { name: "figma",           marketplace: "anthropic-builtin", version: "0.6.0", enabled: false },
   ],
   repos: setupRepos,
+  others: [
+    {
+      agent: "copilot",
+      path: "/Users/timothy/.copilot",
+      rows: [
+        { label: "Skills", value: "4 skills" },
+        { label: "Custom agents", value: "None" },
+        { label: "Hooks", value: "1 hook file" },
+        { label: "Connected tools", value: "2" },
+      ],
+    },
+    {
+      agent: "grok",
+      path: "/Users/timothy/.grok/config.toml",
+      rows: [
+        { label: "Version", value: "2.0.6" },
+        { label: "Model", value: "grok-4.7" },
+        { label: "Skills", value: "2 skills" },
+      ],
+    },
+    {
+      agent: "antigravity",
+      path: "/Users/timothy/.gemini/config/config.json",
+      rows: [
+        { label: "Skills", value: "12 skills" },
+        { label: "Trusted folders", value: "3 folders" },
+        { label: "Connected tools", value: "2" },
+      ],
+    },
+  ],
 };
 
 // ---- Misc per-repo lists ---------------------------------------------
@@ -1099,7 +1273,7 @@ export const repoBranches = (path: string): BranchInfo[] => {
 export const timeline: TimelineEvent[] = [
   { kind: "session", ts: NOW - 30 * MIN, id: "sess-1", title: SESSION_PROMPTS[0], project: REPOS[0].name, model: "claude-opus-5", costUsd: 0.28, messageCount: 22 },
   { kind: "commit",  ts: NOW -  2 * HOUR, repo: REPOS[0].name, sha: "a1ef98a", author: "timothy", subject: COMMIT_SUBJECTS[0] },
-  { kind: "session", ts: NOW -  4 * HOUR, id: "sess-2", title: SESSION_PROMPTS[1], project: REPOS[1].name, model: "gpt-5-codex",      costUsd: 0.31, messageCount: 14 },
+  { kind: "session", ts: NOW -  4 * HOUR, id: "sess-2", agent: "codex", title: SESSION_PROMPTS[1], project: REPOS[1].name, model: "gpt-5-codex",      costUsd: 0.31, messageCount: 14 },
   { kind: "commit",  ts: NOW -  6 * HOUR, repo: REPOS[2].name, sha: "7c0c898", author: "timothy", subject: COMMIT_SUBJECTS[2] },
   { kind: "session", ts: NOW -  9 * HOUR, id: "sess-3", title: SESSION_PROMPTS[2], project: REPOS[3].name, model: "claude-sonnet-5", costUsd: 0.62, messageCount: 31 },
 ];
@@ -1403,13 +1577,15 @@ export const usageLimits: UsageLimits = {
       // `UsageLimitsCard` relabels the bar "Active context" + hides weekly.
       provider: "cursor",
       plan: "pro",
+      // Grok Build's plan pool, as `grok usage` reports it.
       fiveHour: {
         usedPercent: 64,
         tokens: 0,
         costUsd: 0.0,
         messageCount: 12,
-        resetsAt: null,
-        windowSeconds: 0,
+        resetsAt: Math.floor(Date.now() / 1000) + 9 * 86_400,
+        windowSeconds: 30 * 86_400,
+        label: "Your plan",
       },
       weekly: {
         usedPercent: null,
@@ -1420,6 +1596,57 @@ export const usageLimits: UsageLimits = {
         windowSeconds: 0,
       },
     },
+    {
+      provider: "copilot",
+      plan: "Pro",
+      fiveHour: {
+        usedPercent: 31,
+        tokens: 0,
+        costUsd: 4.65,
+        messageCount: 0,
+        resetsAt: NOW + 30 * DAY,
+        windowSeconds: 30 * DAY,
+        label: "This month",
+      },
+      weekly: { usedPercent: null, tokens: 0, costUsd: 0, messageCount: 0, resetsAt: null, windowSeconds: 7 * DAY },
+    },
+    {
+      provider: "antigravity",
+      plan: "Pro",
+      fiveHour: {
+        usedPercent: 12,
+        tokens: 0,
+        costUsd: 0,
+        messageCount: 0,
+        resetsAt: NOW + 3 * HOUR,
+        windowSeconds: 5 * HOUR,
+        label: "This session · Gemini Models",
+      },
+      weekly: {
+        usedPercent: 38,
+        tokens: 0,
+        costUsd: 0,
+        messageCount: 0,
+        resetsAt: NOW + 6 * DAY,
+        windowSeconds: 7 * DAY,
+        label: "This week · Gemini Models",
+      },
+      modelLimits: [
+        {
+          model: "Claude and GPT models",
+          window: {
+            usedPercent: 9,
+            tokens: 0,
+            costUsd: 0,
+            messageCount: 0,
+            resetsAt: NOW + 6 * DAY,
+            windowSeconds: 7 * DAY,
+            label: "This week · Claude and GPT models",
+          },
+          isActive: false,
+        },
+      ],
+    },
   ],
 };
 
@@ -1427,6 +1654,7 @@ export const usageLimits: UsageLimits = {
 
 export const settingsFixture: Settings = {
   scanDirs: [CODE, `${HOME}/Work`],
+  excludeDirs: [`${CODE}/archive`],
   // Demo placeholder — opaque key so AssistantView renders the chat UI
   // (the gate just checks for non-null; calls never fire in demo mode).
   apiKeys: { anthropic: "sk-ant-demo-key-screenshots", openai: null, gemini: null, xai: null },
@@ -1450,6 +1678,10 @@ export const settingsFixture: Settings = {
     codex: true,
     cursor: true,
     cursorWeb: false,
+    copilot: true,
+    grok: true,
+    antigravity: true,
+    antigravityLimits: false,
     initialized: true,
   },
   hiddenSidebarItems: [],

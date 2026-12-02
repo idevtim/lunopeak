@@ -1,3 +1,4 @@
+import { agentEnabled } from "@/lib/agents";
 import { useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, ChevronLeft } from "lucide-react";
@@ -17,7 +18,7 @@ import type {
   TrayHeadlineWindow,
   TrayPinnedProvider,
   TrayTitleStyle,
-  UsageProvider,
+  LiveAgent,
 } from "@/types/api";
 import { cardSurface, GroupLabel, providerAccent, providerLabel } from "./shared";
 
@@ -276,7 +277,9 @@ const PROVIDER_OPTIONS: ReadonlyArray<{ id: TrayPinnedProvider; label: string }>
   { id: "auto", label: "Highest" },
   { id: "claude", label: "Claude" },
   { id: "codex", label: "Codex" },
-  { id: "cursor", label: "Cursor" },
+  { id: "cursor", label: "Grok Build" },
+  { id: "copilot", label: "Copilot" },
+  { id: "antigravity", label: "Antigravity" },
 ];
 
 const WINDOW_OPTIONS: ReadonlyArray<{ id: TrayHeadlineWindow; label: string }> = [
@@ -349,7 +352,12 @@ function MenuBarGroup({
       <OptionsRow
         label="Percent for"
         value={t.pinnedProvider}
-        options={PROVIDER_OPTIONS.filter((o) => o.id !== "cursor" || installed?.cursor !== false)}
+        options={PROVIDER_OPTIONS.filter(
+          (o) =>
+            (o.id !== "cursor" || installed?.cursor !== false) &&
+            (o.id !== "copilot" || installed?.copilot !== false) &&
+            (o.id !== "antigravity" || installed?.antigravity !== false),
+        )}
         onChange={(v) => setTray({ pinnedProvider: v })}
       />
       <OptionsRow
@@ -406,15 +414,7 @@ function headlineFor(
 }
 
 function pickLeading(settings: Settings, providers: ProviderUsage[]): ProviderUsage | null {
-  const enabled = providers.filter((p) =>
-    p.provider === "claude"
-      ? settings.agents.claudeCode
-      : p.provider === "codex"
-        ? settings.agents.codex
-        : p.provider === "cursor"
-          ? settings.agents.cursor
-          : true,
-  );
+  const enabled = providers.filter((p) => agentEnabled(settings.agents, p.provider));
   const window = settings.tray.headlineWindow;
   if (settings.tray.pinnedProvider !== "auto") {
     return enabled.find((p) => p.provider === settings.tray.pinnedProvider) ?? null;
@@ -450,8 +450,9 @@ function AgentsGroup({
   const agents = settings.agents;
   const setAgents = (patch: Partial<Settings["agents"]>) =>
     onChange({ ...settings, agents: { ...agents, ...patch } });
-  // Optimistic while the probe loads; hidden only once Cursor is known absent.
-  const showCursor = useInstalledAgents()?.cursor !== false;
+  // Optimistic while the probe loads; hidden only once an agent is known absent.
+  const installed = useInstalledAgents();
+  const showCursor = installed?.cursor !== false;
 
   return (
     <Group title="Agents to track" caption="Turned-off agents disappear everywhere">
@@ -496,6 +497,50 @@ function AgentsGroup({
           </div>
         </div>
       )}
+      {installed?.grok !== false && (
+        <AgentRow
+          name="Grok Build CLI"
+          provider="grok"
+          path="~/.grok"
+          checked={agents.grok}
+          onChange={(v) => setAgents({ grok: v })}
+        />
+      )}
+      {installed?.copilot !== false && (
+        <AgentRow
+          name="GitHub Copilot"
+          provider="copilot"
+          path="~/.copilot"
+          checked={agents.copilot}
+          onChange={(v) => setAgents({ copilot: v })}
+        />
+      )}
+      {installed?.antigravity !== false && (
+        <div>
+          <AgentRow
+            name="Antigravity"
+            provider="antigravity"
+            path="~/.gemini/antigravity"
+            checked={agents.antigravity}
+            onChange={(v) => setAgents({ antigravity: v })}
+            compact
+          />
+          <div className="flex items-start gap-2.5 pb-2.5 pl-9 pr-3 pt-1">
+            <div className={cn("min-w-0 flex-1", !agents.antigravity && "opacity-40")}>
+              <RowText
+                label="Read plan limits from Antigravity"
+                hint="Asks the agy CLI, or the app while it's open."
+              />
+            </div>
+            <Switch
+              checked={agents.antigravityLimits}
+              disabled={!agents.antigravity}
+              onChange={(v) => setAgents({ antigravityLimits: v })}
+              ariaLabel="Read plan limits from Antigravity"
+            />
+          </div>
+        </div>
+      )}
     </Group>
   );
 }
@@ -509,7 +554,7 @@ function AgentRow({
   compact,
 }: {
   name: string;
-  provider: UsageProvider;
+  provider: LiveAgent;
   path: string;
   checked: boolean;
   onChange: (v: boolean) => void;

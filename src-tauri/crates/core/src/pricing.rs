@@ -99,14 +99,21 @@ const SONNET: Price = Price {
 // to revert to $3 / $15 on 2026-09-01; Anthropic cancelled that increase, so
 // it is simply the price now, for every date.
 //
-// Sonnet 5.5's cache read is $0.20 (0.1×) per the pricing table and the
-// models overview. The prompt-caching section of the pricing page claims
-// 0.05× ($0.10) instead; until the two agree we take the higher rate, so a
-// budget alert never under-reports a real bill.
 const SONNET_5: Price = Price {
     input: 2.0,
     output: 10.0,
     cache_read: 0.20,
+    cache_creation: 2.50,
+    cache_creation_1h: 4.0,
+};
+
+// Sonnet 5.5: Sonnet 5's rates, with cache reads at $0.10 (0.05×). The
+// pricing page's table used to say $0.20 while its caching section said
+// $0.10; the table reads $0.10 too as of 2026-12-02.
+const SONNET_5_5: Price = Price {
+    input: 2.0,
+    output: 10.0,
+    cache_read: 0.10,
     cache_creation: 2.50,
     cache_creation_1h: 4.0,
 };
@@ -180,6 +187,11 @@ fn is_sonnet_5(m: &str) -> bool {
     m.contains("sonnet-5")
 }
 
+/// Sonnet 5.5 (any snapshot), dashed or dotted.
+fn is_sonnet_5_5(m: &str) -> bool {
+    m.contains("sonnet-5-5") || m.contains("sonnet-5.5")
+}
+
 /// Haiku 5.5 (any snapshot). The dotted form covers slugs that survive a
 /// display round-trip ("claude-haiku-5.5").
 fn is_haiku_5_5(m: &str) -> bool {
@@ -239,6 +251,8 @@ fn lookup(m: &str) -> Price {
         } else {
             HAIKU_LEGACY
         }
+    } else if is_sonnet_5_5(m) {
+        SONNET_5_5
     } else if is_sonnet_5(m) {
         SONNET_5
     } else {
@@ -504,6 +518,167 @@ pub fn openai_cost_of(model: &str, usage: &TokenUsage, ts_millis: Option<i64>) -
         + (usage.output as f64) * p.output / m
 }
 
+// ── xAI (Grok Build) ─────────────────────────────────────────────────
+//
+// Grok Build's own rates (docs.grok.com/build/agents-window/models-and-pricing,
+// read 2026-12-02), which is what the `grok` CLI bills against. They match the
+// public API's (docs.grok.com/developers/pricing) except that long context
+// starts above 256k prompt tokens, not 200k, and Grok 4.5's cache reads are
+// $0.50, not $0.30. A long request bills all its tokens at the long rates.
+// Grok Build counts reasoning inside output, so output is billed once.
+
+struct TieredPrice {
+    base: OpenAiPrice,
+    long: OpenAiPrice,
+}
+
+/// Gemini 3.1 Pro's long-context line (prompts over 200k).
+const LONG_CONTEXT_TOKENS: u64 = 200_000;
+/// Grok Build bills prompts over 256k at 2× (3× for Fast).
+const GROK_LONG_CONTEXT_TOKENS: u64 = 256_000;
+
+const GROK_4_7: TieredPrice = TieredPrice {
+    base: OpenAiPrice { input: 2.0, cached_input: 0.50, output: 6.0 },
+    long: OpenAiPrice { input: 4.0, cached_input: 1.0, output: 12.0 },
+};
+// Only offered inside Grok Build / Cursor.
+const GROK_4_7_FAST: TieredPrice = TieredPrice {
+    base: OpenAiPrice { input: 4.0, cached_input: 1.0, output: 12.0 },
+    long: OpenAiPrice { input: 6.0, cached_input: 1.50, output: 18.0 },
+};
+const GROK_4_5: TieredPrice = TieredPrice {
+    base: OpenAiPrice { input: 2.0, cached_input: 0.50, output: 6.0 },
+    long: OpenAiPrice { input: 4.0, cached_input: 1.0, output: 12.0 },
+};
+// Grok Build lists 4.5 Fast at $18 output, unlike 4.6 / 4.7 Fast's $12.
+const GROK_4_5_FAST: TieredPrice = TieredPrice {
+    base: OpenAiPrice { input: 4.0, cached_input: 1.0, output: 18.0 },
+    long: OpenAiPrice { input: 6.0, cached_input: 1.50, output: 27.0 },
+};
+const GROK_4_3: TieredPrice = TieredPrice {
+    base: OpenAiPrice { input: 1.25, cached_input: 0.20, output: 2.50 },
+    long: OpenAiPrice { input: 2.50, cached_input: 0.40, output: 5.0 },
+};
+// Cursor's own models, as Grok Build's Agents Window lists them.
+const COMPOSER_2_5: TieredPrice = TieredPrice {
+    base: OpenAiPrice { input: 0.50, cached_input: 0.20, output: 2.50 },
+    long: OpenAiPrice { input: 0.50, cached_input: 0.20, output: 2.50 },
+};
+const COMPOSER_2_5_FAST: TieredPrice = TieredPrice {
+    base: OpenAiPrice { input: 3.0, cached_input: 0.50, output: 15.0 },
+    long: OpenAiPrice { input: 3.0, cached_input: 0.50, output: 15.0 },
+};
+
+fn xai_lookup(model: &str) -> TieredPrice {
+    let m = model.to_ascii_lowercase();
+    let v = |s: &str| m.contains(s);
+    let fast = v("fast");
+    if v("composer") {
+        if fast {
+            COMPOSER_2_5_FAST
+        } else {
+            COMPOSER_2_5
+        }
+    } else if v("4.5") || v("4-5") {
+        if fast {
+            GROK_4_5_FAST
+        } else {
+            GROK_4_5
+        }
+    } else if v("4.3") || v("4-3") || v("4.20") || v("4-20") {
+        GROK_4_3
+    } else if fast {
+        GROK_4_7_FAST
+    } else {
+        // grok-4.7, grok-4.6 (same card) and anything newer we don't know yet.
+        GROK_4_7
+    }
+}
+
+/// USD for Grok Build usage over `calls` model requests. `usage.input` is
+/// the uncached prompt, `usage.cache_read` the cached part. The long-context
+/// tier is chosen from the average prompt per call, since a turn's totals
+/// don't say how they split.
+pub fn xai_cost_of(model: &str, usage: &TokenUsage, calls: u64) -> f64 {
+    let card = xai_lookup(model);
+    let prompt = usage.input + usage.cache_read;
+    let p = if prompt / calls.max(1) > GROK_LONG_CONTEXT_TOKENS { card.long } else { card.base };
+    let m = 1_000_000.0;
+    (usage.input as f64) * p.input / m
+        + (usage.cache_read as f64) * p.cached_input / m
+        + (usage.output as f64) * p.output / m
+}
+
+// ── Google Gemini (Antigravity) ──────────────────────────────────────
+//
+// Gemini API paid tier, ai.google.dev pricing (now aistudio.google.com/docs/
+// pricing), checked 2026-12-02. Output includes thinking. Gemini 4 has no
+// long-context tier. Google bills Antigravity's agent at these list rates.
+
+const GEMINI_4_NEON: OpenAiPrice = OpenAiPrice { input: 3.0, cached_input: 0.15, output: 15.0 };
+const GEMINI_4_HYDROGEN: OpenAiPrice = OpenAiPrice { input: 1.50, cached_input: 0.075, output: 7.50 };
+const GEMINI_4_CARBON: OpenAiPrice = OpenAiPrice { input: 4.0, cached_input: 0.20, output: 20.0 };
+const GEMINI_FLASH: OpenAiPrice = OpenAiPrice { input: 0.75, cached_input: 0.075, output: 3.75 };
+/// 3.6 / 3.8 Flash from 2027-01-01.
+const GEMINI_FLASH_2027: OpenAiPrice = OpenAiPrice { input: 1.50, cached_input: 0.15, output: 7.50 };
+/// 3.5 Flash-Lite (and 2.5 Flash, priced the same).
+const GEMINI_FLASH_LITE: OpenAiPrice = OpenAiPrice { input: 0.30, cached_input: 0.03, output: 2.50 };
+const GEMINI_3_1_FLASH_LITE: OpenAiPrice = OpenAiPrice { input: 0.25, cached_input: 0.025, output: 1.50 };
+const GEMINI_2_5_FLASH_LITE: OpenAiPrice = OpenAiPrice { input: 0.10, cached_input: 0.01, output: 0.40 };
+/// Gemini 3 Flash (preview), the legacy Flash.
+const GEMINI_3_FLASH: OpenAiPrice = OpenAiPrice { input: 0.50, cached_input: 0.05, output: 3.0 };
+const GEMINI_3_1_PRO: TieredPrice = TieredPrice {
+    base: OpenAiPrice { input: 2.0, cached_input: 0.20, output: 12.0 },
+    long: OpenAiPrice { input: 4.0, cached_input: 0.40, output: 18.0 },
+};
+
+/// 2027-01-01T00:00:00Z, when 3.6 / 3.8 Flash double.
+const GEMINI_FLASH_RISE_MS: i64 = 1_798_761_600_000;
+
+/// USD for one Antigravity model response. Claude models run inside
+/// Antigravity bill at Anthropic's rates. `ts_millis` picks dated rates.
+pub fn gemini_cost_of(model: &str, usage: &TokenUsage, ts_millis: Option<i64>) -> f64 {
+    let m = model.to_ascii_lowercase();
+    if m.contains("claude") {
+        return cost_of(&m.replace('.', "-"), usage, ts_millis);
+    }
+    let v = |s: &str| m.contains(s);
+    let prompt = usage.input + usage.cache_read;
+    let p = if v("neon") {
+        GEMINI_4_NEON
+    } else if v("carbon") || v("argon") {
+        GEMINI_4_CARBON
+    } else if v("flash-lite") || v("flash_lite") {
+        if v("3.1") || v("3-1") {
+            GEMINI_3_1_FLASH_LITE
+        } else if v("2.5") || v("2-5") {
+            GEMINI_2_5_FLASH_LITE
+        } else {
+            GEMINI_FLASH_LITE
+        }
+    } else if v("flash") && (v("2.5") || v("2-5")) {
+        GEMINI_FLASH_LITE
+    } else if v("gemini-3-flash") {
+        GEMINI_3_FLASH
+    } else if v("flash") {
+        let risen = ts_millis.is_none_or(|t| t >= GEMINI_FLASH_RISE_MS);
+        if risen && (v("3.6") || v("3-6") || v("3.8") || v("3-8")) {
+            GEMINI_FLASH_2027
+        } else {
+            GEMINI_FLASH
+        }
+    } else if v("3.1-pro") || v("3-1-pro") {
+        if prompt > LONG_CONTEXT_TOKENS { GEMINI_3_1_PRO.long } else { GEMINI_3_1_PRO.base }
+    } else {
+        // gemini-4-hydrogen is the default model, and our fallback.
+        GEMINI_4_HYDROGEN
+    };
+    let mm = 1_000_000.0;
+    (usage.input as f64) * p.input / mm
+        + (usage.cache_read as f64) * p.cached_input / mm
+        + (usage.output as f64) * p.output / mm
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -740,11 +915,12 @@ mod tests {
         approx(cache_read_savings_usd("claude-mythos-5-2", 1_000_000), 0.60);
         // Opus 5.5: $0.40 - $0.20 = $0.20 saved per 1M cached tokens.
         approx(cache_read_savings_usd("claude-opus-5-5", 1_000_000), 0.20);
+        // Sonnet 5.5: $0.20 - $0.10 = $0.10.
+        approx(cache_read_savings_usd("claude-sonnet-5-5", 1_000_000), 0.10);
         // Everything else prices cache reads at the standard 0.1×, so there
         // is nothing to report.
         approx(cache_read_savings_usd("claude-fable-5", 1_000_000), 0.0);
         approx(cache_read_savings_usd("claude-mythos-5", 1_000_000), 0.0);
-        approx(cache_read_savings_usd("claude-sonnet-5-5", 1_000_000), 0.0);
         approx(cache_read_savings_usd("claude-haiku-5-5", 1_000_000), 0.0);
         approx(cache_read_savings_usd("claude-opus-5", 1_000_000), 0.0);
         approx(cache_read_savings_usd("claude-sonnet-5", 1_000_000), 0.0);
@@ -839,11 +1015,12 @@ mod tests {
             cost_of("claude-sonnet-5-5", &usage(300_000, 0, 0, 0, 0), None),
             0.60,
         );
-        // Cache read at the conservative $0.20 — see SONNET_5.
+        // Cache reads at $0.10, half of Sonnet 5's $0.20.
         approx(
             cost_of("claude-sonnet-5-5", &usage(0, 0, 1_000_000, 0, 0), None),
-            0.20,
+            0.10,
         );
+        approx(cost_of("claude-sonnet-5", &usage(0, 0, 1_000_000, 0, 0), None), 0.20);
     }
 
     #[test]
@@ -1055,6 +1232,51 @@ mod tests {
         approx(
             openai_cost_of("gpt-5.4-pro", &usage(0, 0, 1_000_000, 0, 0), None),
             30.0,
+        );
+    }
+
+    #[test]
+    fn grok_turn_from_a_real_session() {
+        // 48,581 input including 2,560 cache reads, 47 output, one call.
+        let u = usage(46_021, 47, 2_560, 0, 0);
+        approx(xai_cost_of("grok-4.7", &u, 1), 0.093604);
+        // A 250k-token call is still under Grok Build's 256k line…
+        let mid = usage(247_440, 47, 2_560, 0, 0);
+        approx(xai_cost_of("grok-4.7", &mid, 1), 0.494880 + 0.001280 + 0.000282);
+        // …a 300k one bills the whole request at the long rates…
+        let long = usage(297_440, 47, 2_560, 0, 0);
+        approx(xai_cost_of("grok-4.7", &long, 1), 1.189760 + 0.002560 + 0.000564);
+        // …unless it's two 150k calls.
+        approx(xai_cost_of("grok-4.7", &long, 2), 0.594880 + 0.001280 + 0.000282);
+        approx(xai_cost_of("grok-4.7-fast", &usage(1_000_000, 0, 0, 0, 0), 1), 6.0);
+        // Grok 4.5 in Grok Build: $0.50 cache reads; Fast at $18 output.
+        approx(xai_cost_of("grok-4.5", &usage(0, 0, 1_000_000, 0, 0), 10), 0.50);
+        approx(xai_cost_of("grok-4.5-fast", &usage(0, 1_000_000, 0, 0, 0), 1), 18.0);
+        approx(xai_cost_of("grok-4.3", &usage(0, 0, 1_000_000, 0, 0), 10), 0.20);
+        approx(xai_cost_of("composer-2.5", &usage(1_000_000, 0, 0, 0, 0), 1), 0.50);
+    }
+
+    #[test]
+    fn gemini_turn_from_a_real_session() {
+        let u = usage(28_348, 47, 0, 0, 0);
+        approx(gemini_cost_of("gemini-4-hydrogen-high", &u, None), 0.0428745);
+        // Flash doubles on 2027-01-01.
+        let flash = usage(1_000_000, 0, 0, 0, 0);
+        approx(gemini_cost_of("gemini-3.8-flash", &flash, Some(GEMINI_FLASH_RISE_MS - 1)), 0.75);
+        approx(gemini_cost_of("gemini-3.8-flash", &flash, Some(GEMINI_FLASH_RISE_MS)), 1.50);
+        approx(gemini_cost_of("gemini-3.5-flash-lite", &flash, None), 0.30);
+        approx(gemini_cost_of("gemini-3.1-flash-lite", &flash, None), 0.25);
+        approx(gemini_cost_of("gemini-2.5-flash-lite", &flash, None), 0.10);
+        approx(gemini_cost_of("gemini-2.5-flash", &flash, None), 0.30);
+        approx(gemini_cost_of("gemini-3-flash-preview", &flash, None), 0.50);
+        // Gemini 4 Carbon / Argon / Neon at Google's list rates.
+        approx(gemini_cost_of("gemini-4-carbon", &flash, None), 4.0);
+        approx(gemini_cost_of("gemini-4-argon", &flash, None), 4.0);
+        approx(gemini_cost_of("gemini-4-neon", &usage(0, 1_000_000, 0, 0, 0), None), 15.0);
+        // Claude inside Antigravity bills at Anthropic's rates.
+        approx(
+            gemini_cost_of("claude-opus-4.8", &flash, None),
+            cost_of("claude-opus-4-8", &flash, None),
         );
     }
 }

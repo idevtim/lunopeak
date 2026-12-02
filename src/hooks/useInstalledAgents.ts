@@ -3,7 +3,7 @@ import { queries } from "@/lib/queries";
 import type { InstalledAgents } from "@/types/api";
 
 /**
- * Filesystem probe for which agents (Claude Code / Codex / Cursor) the user
+ * Filesystem probe for which agents (Claude Code, Codex, Cursor, …) the user
  * actually has installed. Use this to genericize copy that would otherwise
  * hardcode "Claude" and to soft-disable Claude-only features (Memory, Lint)
  * for users running only Codex or Cursor.
@@ -26,7 +26,10 @@ export function describeInstalledAgents(agents: InstalledAgents | undefined): st
   const names: string[] = [];
   if (agents.claudeCode) names.push("Claude Code");
   if (agents.codex) names.push("Codex");
-  if (agents.cursor) names.push("Cursor");
+  if (agents.cursor) names.push("Grok Build");
+  if (agents.grok) names.push("Grok Build CLI");
+  if (agents.copilot) names.push("Copilot");
+  if (agents.antigravity) names.push("Antigravity");
   if (names.length === 0) return "";
   if (names.length === 1) return names[0];
   if (names.length === 2) return `${names[0]} and ${names[1]}`;

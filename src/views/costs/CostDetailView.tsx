@@ -27,7 +27,7 @@ const NOTES: Record<Breakdown, string> = {
   day: "Most recent first.",
   session: "Activity grouped into 5-hour blocks, most recent first.",
   week: "Weeks start on Monday.",
-  weekly: "Rolling 7-day windows, like Claude’s weekly limit. Most recent first.",
+  weekly: "Rolling 7-day windows, like your plans’ weekly limits. Most recent first.",
 };
 
 export function CostDetailView() {

@@ -24,6 +24,8 @@ import { formatCount, formatUsd } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { LiveContext, ProviderUsage, UsageProvider, UsageWindow } from "@/types/api";
 import {
+  hasData,
+  windowTooltip,
   type Accent,
   cardSurface,
   GroupLabel,
@@ -46,7 +48,8 @@ import { TraySettings } from "./TraySettings";
  *   - header: brand, last-updated time, settings gear
  *   - update banner, when the background check found a new version
  *   - status banner, only when a limit is getting close
- *   - "Plan limits": one card per enabled provider, every window visible
+ *   - "Plan limits": one line per enabled provider (its fullest window), which
+ *     opens into a card with every window; one at 70%+ opens on its own
  *   - "Running now": live sessions and how full each chat's context is
  *   - footer: spend today / 30 days, Open LunoPeak, Quit
  *
@@ -360,23 +363,60 @@ interface Banner {
 /** A provider's plan-limit windows, named the way the panel says them. */
 export function limitWindows(p: ProviderUsage): Array<{ scope: string; w: UsageWindow }> {
   if (p.provider === "cursor") {
-    // Cursor's headline is the current chat's context fill unless the
-    // cursor.com plan read is on, in which case it's the billing period
-    // (and carries that period's reset). Chat fill isn't a plan limit —
-    // "Running now" covers it.
+    // Grok Build's headline is its plan's usage pool when known (from
+    // `grok usage` or cursor.com, with the reset); otherwise an older build's
+    // chat context fill, which isn't a plan limit ("Running now" covers it).
     return p.fiveHour.resetsAt != null
-      ? [{ scope: "this billing period", w: p.fiveHour }]
+      ? [{ scope: p.fiveHour.label ? lowerFirst(p.fiveHour.label) : "your plan", w: p.fiveHour }]
       : [];
   }
+  // A window that names itself (Copilot's month, an Antigravity quota group)
+  // is described by that name.
+  // Only the first letter drops to lower case: "this week · Gemini Models".
+  const scope = (w: UsageWindow, usual: string) => (w.label ? lowerFirst(w.label) : usual);
   return [
     // Ultra has no 5-hour limit, so there's nothing to warn about.
-    ...(p.fiveHour.unlimited ? [] : [{ scope: "this session", w: p.fiveHour }]),
-    { scope: "this week", w: p.weekly },
+    ...(p.fiveHour.unlimited ? [] : [{ scope: scope(p.fiveHour, "this session"), w: p.fiveHour }]),
+    ...(hasData(p.weekly) ? [{ scope: scope(p.weekly, "this week"), w: p.weekly }] : []),
     ...(p.modelLimits ?? []).map((l) => ({
-      scope: `this week's ${l.model} limit`,
+      scope: l.window.label ? lowerFirst(l.window.label) : `this week's ${l.model} limit`,
       w: l.window,
     })),
   ];
+}
+
+/**
+ * A provider's one-line summary, shared by the menu bar and Home: its
+ * fullest plan window's percent, and a caption that leads with that window's
+ * reset (a long window name may be cut off; the reset shouldn't be).
+ */
+export function headline(usage: ProviderUsage): { pct: number | null; caption: string } {
+  const measured = limitWindows(usage).filter(({ w }) => w.usedPercent != null);
+  const top = measured.length
+    ? measured.reduce((a, b) => ((b.w.usedPercent ?? 0) > (a.w.usedPercent ?? 0) ? b : a))
+    : null;
+  if (top) {
+    const pct = clamp(top.w.usedPercent ?? 0, 0, 100);
+    // "your plan" adds nothing after the reset; other scopes say which window.
+    const scope = top.scope === "your plan" ? null : top.scope;
+    const caption = [resetLabel(top.w.resetsAt), scope].filter(Boolean).join(" · ");
+    return { pct, caption: usage.notice?.message ?? capitalize(caption) };
+  }
+  // Grok Build on an older build: the busiest chat's context fill, which
+  // isn't a plan limit but is all there is.
+  const chat = usage.provider === "cursor" ? usage.fiveHour.usedPercent : null;
+  if (chat != null) {
+    const pct = clamp(chat, 0, 100);
+    return { pct, caption: `Current chat is ${pct.toFixed(0)}% full` };
+  }
+  const caption =
+    usage.notice?.message ??
+    (usage.provider === "cursor"
+      ? "Sign in to the grok CLI to see your plan's usage"
+      : usage.fiveHour.unlimited
+        ? "No limit this session"
+        : "No data yet");
+  return { pct: null, caption };
 }
 
 /**
@@ -462,6 +502,8 @@ function PlanLimits({
         ["claude", agents?.claudeCode ?? true],
         ["codex", agents?.codex ?? true],
         ["cursor", agents?.cursor ?? true],
+        ["copilot", (agents?.copilot ?? true) && installed?.copilot !== false],
+        ["antigravity", (agents?.antigravity ?? true) && !!agents?.antigravityLimits],
       ] as const
     )
       .filter(([, on]) => on)
@@ -473,11 +515,7 @@ function PlanLimits({
         </StaggerItem>
         {pending.map((provider, i) => (
           <StaggerItem key={provider} delay={delayBase + 50 * (i + 1)}>
-            {provider === "cursor" ? (
-              <CursorCardSkeleton />
-            ) : (
-              <ProviderCardSkeleton provider={provider} />
-            )}
+            <RowSkeleton provider={provider} />
           </StaggerItem>
         ))}
       </div>
@@ -493,7 +531,7 @@ function PlanLimits({
             <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
               {detected
                 ? `Turn on ${detected} in Settings.`
-                : "Install Claude Code, Codex, or Cursor to start."}
+                : "Install Claude Code, Codex, Copilot, Antigravity or Grok Build to start."}
             </div>
           </div>
         </div>
@@ -507,7 +545,7 @@ function PlanLimits({
       </StaggerItem>
       {providers.map((p, i) => (
         <StaggerItem key={p.provider} delay={delayBase + 50 * (i + 1)}>
-          {p.provider === "cursor" ? <CursorCard usage={p} /> : <ProviderCard usage={p} />}
+          <ProviderRow usage={p} />
         </StaggerItem>
       ))}
     </div>
@@ -560,7 +598,62 @@ const STATUS_PILL: Record<Status, { label: string; className: string }> = {
   },
 };
 
-function ProviderCard({ usage }: { usage: ProviderUsage }) {
+/**
+ * One line per agent: its fullest window as a percent and bar, and when that
+ * window resets. Clicking opens the full card with every meter. A provider
+ * at 70%+ opens on its own, so a limit about to run out is never folded away.
+ */
+function ProviderRow({ usage }: { usage: ProviderUsage }) {
+  const [open, setOpen] = useState(false);
+  const status = providerStatus(usage);
+  const pressing = status === "close" || status === "out";
+  if (open || pressing) {
+    return <ProviderCard usage={usage} onCollapse={pressing ? undefined : () => setOpen(false)} />;
+  }
+  const name = providerLabel(usage.provider);
+  const { pct, caption } = headline(usage);
+  return (
+    <button
+      type="button"
+      onClick={() => setOpen(true)}
+      aria-expanded={false}
+      title={`Show every ${name} limit`}
+      className={cn(
+        "flex w-full items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-black/[0.03] dark:hover:bg-white/[0.04]",
+        cardSurface,
+      )}
+    >
+      <ProviderChip provider={usage.provider} />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-baseline gap-1.5">
+          <span className="text-[13px] font-semibold">{name}</span>
+          {usage.plan && (
+            <span className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
+              {capitalize(usage.plan)}
+            </span>
+          )}
+        </div>
+        <div title={caption} className="line-clamp-2 text-[11px] leading-snug text-zinc-500 dark:text-zinc-400">
+          {caption}
+        </div>
+      </div>
+      <div className="h-1.5 w-14 shrink-0 overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/[0.05]">
+        {pct != null && (
+          <div
+            className={cn("h-full rounded-full transition-[width] duration-500", providerAccent(usage.provider).bar)}
+            style={{ width: `${Math.max(pct, 1.5)}%` }}
+          />
+        )}
+      </div>
+      <span className="w-9 shrink-0 text-right text-[13px] font-semibold tabular-nums">
+        {pct != null ? `${pct.toFixed(0)}%` : "—"}
+      </span>
+      <ChevronDown size={14} strokeWidth={2} className="-mr-1 shrink-0 text-zinc-400" />
+    </button>
+  );
+}
+
+function ProviderCard({ usage, onCollapse }: { usage: ProviderUsage; onCollapse?: () => void }) {
   const name = providerLabel(usage.provider);
   const status = providerStatus(usage);
   const secondary = providerAccentSecondary(usage.provider);
@@ -573,7 +666,9 @@ function ProviderCard({ usage }: { usage: ProviderUsage }) {
     (l) => l.isActive || (l.window.usedPercent ?? 0) >= CLOSE_PCT,
   );
   const [showModels, setShowModels] = useState(false);
-  const modelsOpen = showModels || modelPressing;
+  // Opened from its one-line row: every window shows, and the chevron folds
+  // the card back up.
+  const modelsOpen = showModels || modelPressing || !!onCollapse;
   const modelNames = modelLimits.map((l) => l.model).join(", ");
   return (
     <div className={cn("flex flex-col gap-2 px-3 py-2.5", cardSurface)}>
@@ -596,7 +691,19 @@ function ProviderCard({ usage }: { usage: ProviderUsage }) {
             {STATUS_PILL[status].label}
           </span>
         )}
-        {modelLimits.length > 0 && !modelPressing && (
+        {onCollapse && (
+          <button
+            type="button"
+            aria-expanded
+            title={`Fold ${name} back to one line`}
+            aria-label={`Fold ${name} back to one line`}
+            onClick={onCollapse}
+            className="-mr-1 grid size-[22px] shrink-0 place-items-center rounded-md text-zinc-500 transition hover:bg-black/[0.06] hover:text-zinc-700 dark:text-zinc-400 dark:hover:bg-white/[0.08] dark:hover:text-zinc-200"
+          >
+            <ChevronDown size={14} strokeWidth={2} className="rotate-180" />
+          </button>
+        )}
+        {!onCollapse && modelLimits.length > 0 && !modelPressing && (
           <button
             type="button"
             aria-expanded={modelsOpen}
@@ -615,24 +722,26 @@ function ProviderCard({ usage }: { usage: ProviderUsage }) {
       </div>
       <div className="grid grid-cols-2 gap-3.5">
         <Meter
-          label="This session"
+          label={usage.fiveHour.label ?? "This session"}
           usage={usage.fiveHour}
           accent={providerAccent(usage.provider)}
-          tooltip={`Rolling 5-hour window tied to your ${name} plan's session limit.`}
+          tooltip={windowTooltip(usage.fiveHour, name) ?? `Rolling 5-hour window tied to your ${name} plan's session limit.`}
         />
-        <Meter
-          label="This week"
-          usage={usage.weekly}
-          accent={secondary}
-          tooltip={`Rolling 7-day window tied to your ${name} plan's weekly limit. It won't match the Costs page's "Last 7 days", which counts calendar days across all tools.`}
-        />
+        {hasData(usage.weekly) && (
+          <Meter
+            label={usage.weekly.label ?? "This week"}
+            usage={usage.weekly}
+            accent={secondary}
+            tooltip={windowTooltip(usage.weekly, name) ?? `Rolling 7-day window tied to your ${name} plan's weekly limit. It won't match the Costs page's "Last 7 days", which counts calendar days across all tools.`}
+          />
+        )}
         {modelsOpen && modelLimits.map((l) => (
           <Meter
-            key={l.model}
-            label={`This week · ${l.model}`}
+            key={l.window.label ?? l.model}
+            label={l.window.label ?? `This week · ${l.model}`}
             usage={l.window}
             accent={secondary}
-            tooltip={`A separate weekly limit for ${l.model} models. It fills on its own and can run out before the all-models week${l.isActive ? ", and it's the limit holding your account right now" : ""}.`}
+            tooltip={windowTooltip(l.window, name) ?? `A separate weekly limit for ${l.model} models. It fills on its own and can run out before the all-models week${l.isActive ? ", and it's the limit holding your account right now" : ""}.`}
           />
         ))}
       </div>
@@ -686,82 +795,13 @@ function Meter({
   );
 }
 
-function CursorCard({ usage }: { usage: ProviderUsage }) {
-  const w = usage.fiveHour;
-  const pct = w.usedPercent != null ? clamp(w.usedPercent, 0, 100) : null;
-  // With the cursor.com read on, the headline is plan usage for the billing
-  // period; otherwise it's the most active chat's context fill.
-  const plan = w.resetsAt != null;
-  const caption =
-    pct == null
-      ? "Send a message in Cursor to see how full the chat is"
-      : plan
-        ? `${pct.toFixed(0)}% of this billing period's plan used`
-        : `Current chat is ${pct.toFixed(0)}% full`;
+/** A one-line row with its numbers blanked, for any provider. */
+function RowSkeleton({ provider }: { provider: UsageProvider }) {
   return (
-    <div className={cn("flex items-center gap-2 px-3 py-2.5", cardSurface)}>
-      <ProviderChip provider="cursor" />
+    <div className={cn("flex items-center gap-2 px-3 py-2", cardSurface)}>
+      <ProviderChip provider={provider} />
       <div className="min-w-0 flex-1">
-        <div className="text-[13px] font-semibold">Cursor</div>
-        <div className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">{caption}</div>
-      </div>
-      <div className="h-1.5 w-20 shrink-0 overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/[0.05]">
-        {pct != null && (
-          <div
-            className={cn(
-              "h-full rounded-full transition-[width] duration-500",
-              providerAccent("cursor").bar,
-            )}
-            style={{ width: `${Math.max(pct, 1.5)}%` }}
-          />
-        )}
-      </div>
-    </div>
-  );
-}
-
-/** `ProviderCard` with its data blanked: the chip, name and meter labels are
- *  known up front, so only the plan, status and numbers shimmer. */
-function ProviderCardSkeleton({ provider }: { provider: UsageProvider }) {
-  return (
-    <div className={cn("flex flex-col gap-2 px-3 py-2.5", cardSurface)}>
-      <div className="flex items-center gap-2">
-        <ProviderChip provider={provider} />
-        <span className="text-[13px] font-semibold">{providerLabel(provider)}</span>
-        <Skeleton className="h-2.5 w-14" />
-        <span className="flex-1" />
-        <Skeleton className="h-[18px] w-16 rounded-full" />
-      </div>
-      <div className="grid grid-cols-2 gap-3.5">
-        <MeterSkeleton label="This session" />
-        <MeterSkeleton label="This week" />
-      </div>
-    </div>
-  );
-}
-
-function MeterSkeleton({ label }: { label: string }) {
-  return (
-    <div className="flex min-w-0 flex-col gap-1.5">
-      <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-[12px] text-zinc-700 dark:text-zinc-300">{label}</span>
-        <Skeleton className="h-3 w-7" />
-      </div>
-      <Skeleton className="h-1.5 rounded-full" />
-      <div className="flex items-center text-[11px]">
-        <Skeleton className="h-2.5 w-20" />
-        <span className="invisible">&nbsp;</span>
-      </div>
-    </div>
-  );
-}
-
-function CursorCardSkeleton() {
-  return (
-    <div className={cn("flex items-center gap-2 px-3 py-2.5", cardSurface)}>
-      <ProviderChip provider="cursor" />
-      <div className="min-w-0 flex-1">
-        <div className="text-[13px] font-semibold">Cursor</div>
+        <div className="text-[13px] font-semibold">{providerLabel(provider)}</div>
         <div className="flex items-center text-[11px]">
           <Skeleton className="h-2.5 w-40" />
           <span className="invisible">&nbsp;</span>
@@ -904,6 +944,10 @@ function Footer({ today, thirty }: { today: number | null; thirty: number | null
 
 // ── Helpers ──────────────────────────────────────────────────────────
 
+function lowerFirst(s: string): string {
+  return s ? s[0].toLowerCase() + s.slice(1) : s;
+}
+
 function capitalize(s: string): string {
   if (!s) return s;
   return s.charAt(0).toUpperCase() + s.slice(1);
@@ -938,7 +982,11 @@ export function resetLabel(resetsAt: number | null): string {
   const diff = resetsAt * 1000 - Date.now();
   if (diff <= 0) return "Resetting now";
   if (diff < DAY_MS) return `Resets in ${duration(diff)}`;
-  return `Resets ${weekday(new Date(resetsAt * 1000))}`;
+  const at = new Date(resetsAt * 1000);
+  // A weekday only names the right day within the week (Copilot's monthly
+  // allowance resets weeks out).
+  if (diff >= 6 * DAY_MS) return `Resets ${at.toLocaleDateString(undefined, { month: "short", day: "numeric" })}`;
+  return `Resets ${weekday(at)}`;
 }
 
 /** Banner tail: " It resets at 3:40 PM, in 2h 10m." (leading space included). */
@@ -948,6 +996,7 @@ export function resetSentence(resetsAt: number | null): string {
   const diff = at.getTime() - Date.now();
   if (diff <= 0) return " It's resetting now.";
   if (diff < DAY_MS) return ` It resets at ${clock(at)}, in ${duration(diff)}.`;
+  if (diff >= 6 * DAY_MS) return ` It resets ${at.toLocaleDateString(undefined, { month: "long", day: "numeric" })}.`;
   return ` It resets ${weekday(at)} at ${clock(at)}.`;
 }
 

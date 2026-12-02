@@ -14,9 +14,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 
 use crate::feeds::{self, Sources};
-use crate::models::Session;
 use crate::node_wire::{self, Envelope, LiveData, RemoteSession, SessionsData};
-use crate::scanners;
 
 /// A live snapshot is rewritten at least this often even when nothing
 /// changed, so the hub can tell an idle machine from one that's gone.
@@ -33,11 +31,7 @@ pub struct ShareConfig {
 
 /// Parsed-session caches, kept across ticks. The app passes its own, so
 /// sharing doesn't parse history a second time.
-#[derive(Default, Clone)]
-pub struct Caches {
-    pub sessions: scanners::sessions::Cache,
-    pub codex: scanners::codex::Cache,
-}
+pub type Caches = feeds::SessionCaches;
 
 /// The live and sessions publishers for one set of target folders.
 pub struct Publishers {
@@ -60,7 +54,7 @@ impl Publishers {
 
     /// Collect and write whatever changed. Live data every call, sessions
     /// once `sessions_interval` has passed. Returns write errors, if any.
-    pub fn tick(&mut self, cfg: &ShareConfig, src: Sources, caches: &Caches) -> Vec<String> {
+    pub fn tick(&mut self, cfg: &ShareConfig, src: &Sources, caches: &Caches) -> Vec<String> {
         let mut errors = Vec::new();
         let data = collect_live(src, cfg);
         // A process's runtime and memory change on every scan; leave them
@@ -78,7 +72,7 @@ impl Publishers {
     }
 }
 
-pub fn collect_live(src: Sources, cfg: &ShareConfig) -> LiveData {
+pub fn collect_live(src: &Sources, cfg: &ShareConfig) -> LiveData {
     let mut data = LiveData {
         activity: feeds::live_activity(src, 40),
         contexts: feeds::live_contexts(src),
@@ -92,32 +86,23 @@ pub fn collect_live(src: Sources, cfg: &ShareConfig) -> LiveData {
     data
 }
 
-pub fn collect_sessions(src: Sources, cfg: &ShareConfig, caches: &Caches) -> SessionsData {
-    let mut all: Vec<(&str, Session)> = Vec::new();
-    if src.claude {
-        match scanners::sessions::scan_all(&caches.sessions) {
-            Ok(s) => all.extend(s.into_iter().map(|s| ("claude", s))),
-            Err(e) => crate::elog!(error, "share", "claude session scan failed: {e:#}"),
-        }
-    }
-    if src.codex {
-        match scanners::codex::scan_all(&caches.codex) {
-            Ok(s) => all.extend(s.into_iter().map(|s| ("codex", s))),
-            Err(e) => crate::elog!(error, "share", "codex session scan failed: {e:#}"),
-        }
-    }
+pub fn collect_sessions(src: &Sources, cfg: &ShareConfig, caches: &Caches) -> SessionsData {
+    let mut all = feeds::sessions(src, caches).unwrap_or_else(|e| {
+        crate::elog!(error, "share", "session scan failed: {e:#}");
+        Vec::new()
+    });
     // Newest first, ties broken by id, so an unchanged history serializes to
     // the same bytes and isn't rewritten.
-    all.sort_by(|(_, a), (_, b)| b.end_ts.cmp(&a.end_ts).then_with(|| a.id.cmp(&b.id)));
+    all.sort_by(|a, b| b.end_ts.cmp(&a.end_ts).then_with(|| a.id.cmp(&b.id)));
     let sessions = all
         .into_iter()
-        .map(|(agent, mut s)| {
+        .map(|mut s| {
             if !cfg.share_prompts {
                 node_wire::redact_session(&mut s);
             }
             node_wire::scrub_session_secrets(&mut s);
             s.host = Some(cfg.name.clone());
-            RemoteSession::new(agent, s)
+            RemoteSession::new(&s.agent.clone(), s)
         })
         .collect();
     SessionsData { sessions }

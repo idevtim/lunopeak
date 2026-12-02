@@ -19,8 +19,6 @@ use lunopeak_core::share::{Caches, Publishers, ShareConfig};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
-use crate::scanners::codex::Cache as CodexCache;
-use crate::scanners::sessions::Cache as SessionsCache;
 use crate::SettingsCache;
 
 const TICK: Duration = Duration::from_secs(5);
@@ -150,13 +148,10 @@ impl Running {
             }
         }
 
-        let src = Sources::from(&settings.agents);
-        let caches = Caches {
-            sessions: app.state::<SessionsCache>().inner().clone(),
-            codex: app.state::<CodexCache>().inner().clone(),
-        };
+        let src = Sources::from(&settings);
+        let caches: Caches = app.state::<Caches>().inner().clone();
         let errors = match self.publishers.as_mut() {
-            Some((_, p)) => p.tick(&cfg, src, &caches),
+            Some((_, p)) => p.tick(&cfg, &src, &caches),
             None => Vec::new(),
         };
         write_status(

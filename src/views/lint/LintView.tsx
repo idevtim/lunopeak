@@ -55,7 +55,7 @@ export function LintView() {
   if (reports.isError) {
     body = (
       <ErrorState
-        title="Couldn't read your CLAUDE.md files"
+        title="Couldn't read your instruction files"
         body="LunoPeak couldn't finish scanning your repos. This is usually temporary."
         onRetry={() => void reports.refetch()}
         error={reports.error}
@@ -63,16 +63,16 @@ export function LintView() {
     );
   } else if (list.length === 0) {
     body =
-      installed && !installed.claudeCode ? (
+      installed && !installed.claudeCode && !installed.codex && !installed.copilot && !installed.grok && !installed.antigravity ? (
         <ClaudeOnlyEmpty
           feature="lint"
-          description="This view lints CLAUDE.md project-instruction files for stale references, oversize sections, and the like. Install Claude Code to use it."
+          description="This view lints project instructions (CLAUDE.md, AGENTS.md, Copilot's instructions, GEMINI.md) for stale references, oversize sections, and the like."
         />
       ) : (
         <EmptyState
           icon={FileText}
-          title="No CLAUDE.md files yet"
-          body="Lint checks each repo's CLAUDE.md for paths that no longer exist and files that are too long for Claude to read."
+          title="No instruction files yet"
+          body="Lint checks each repo's CLAUDE.md, AGENTS.md, Copilot instructions and GEMINI.md for paths that no longer exist and files too long for an agent to read."
           primary={{ label: "Open Memory", onClick: () => navigateTo("memory") }}
         />
       );
@@ -82,7 +82,7 @@ export function LintView() {
         healthy
         icon={CheckCircle2}
         title="No lint issues"
-        body={`All ${plural(list.length, "CLAUDE.md file")} passed their lint checks.`}
+        body={`All ${plural(list.length, "instruction file")} passed their lint checks.`}
       />
     );
   } else {
@@ -138,7 +138,7 @@ function FileCard({ report, findings }: { report: ClaudeMdLintReport; findings: 
     <Card className="overflow-hidden">
       <div className="flex items-center gap-2.5 border-b border-black/[0.05] bg-[#fcfcfc] px-[18px] py-[11px] dark:border-white/[0.06] dark:bg-white/[0.02]">
         <Mono className="min-w-0 flex-1 truncate text-[12.5px] text-zinc-900 dark:text-zinc-100" title={report.path}>
-          CLAUDE.md
+          {instructionFile(report.path)}
           <span className="ml-2 text-zinc-500 dark:text-zinc-400">
             {report.lines.toLocaleString()} lines · {formatBytes(report.bytes)}
           </span>
@@ -250,7 +250,7 @@ function buildLlmPrompt(reports: ClaudeMdLintReport[]): string {
   for (const r of reports) {
     lines.push(`## ${r.repoName}`);
     lines.push(`- Repo path: \`${r.repoPath}\``);
-    lines.push(`- CLAUDE.md path: \`${r.path}\``);
+    lines.push(`- ${instructionFile(r.path)} path: \`${r.path}\``);
     lines.push(`- Size: ${r.lines.toLocaleString()} lines, ${formatBytes(r.bytes)}`);
     lines.push("");
     lines.push("### Issues");
@@ -281,4 +281,10 @@ function LintSkeleton() {
       </PageLoading>
     </Page>
   );
+}
+
+/** The instruction file's name as the repo spells it. */
+function instructionFile(path: string): string {
+  if (/[\\/]\.github[\\/]copilot-instructions\.md$/.test(path)) return ".github/copilot-instructions.md";
+  return path.split(/[\\/]/).pop() ?? path;
 }

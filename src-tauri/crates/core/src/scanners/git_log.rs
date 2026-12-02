@@ -157,6 +157,7 @@ pub fn timeline(sessions: &[Session], repos: &[(String, String)]) -> Vec<Timelin
         .map(|s| TimelineEvent::Session {
             ts: s.start_ts,
             id: s.id.clone(),
+            agent: s.agent.clone(),
             title: s
                 .first_prompt
                 .as_deref()

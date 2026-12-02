@@ -26,23 +26,36 @@ fn count_words(s: &str) -> u32 {
 
 // ── CLAUDE.md ──────────────────────────────────────────────────────────
 
-/// Every instruction / memory file agents read: the global ~/.claude/CLAUDE.md
-/// and ~/.codex/AGENTS.md, each repo's CLAUDE.md and AGENTS.md, and the
-/// notes Claude auto-saves under ~/.claude/projects/<slug>/memory/.
+/// Every instruction / memory file agents read: the global ~/.claude/CLAUDE.md,
+/// ~/.codex/AGENTS.md, ~/.copilot/copilot-instructions.md and
+/// ~/.gemini/GEMINI.md; each repo's CLAUDE.md, AGENTS.md (Codex, Copilot,
+/// Grok Build, Antigravity), .github/copilot-instructions.md and GEMINI.md;
+/// and the notes Claude auto-saves under ~/.claude/projects/<slug>/memory/.
 pub fn scan_claude_md(repo_paths: &[(String, String)]) -> Vec<ClaudeMdEntry> {
     let mut out = Vec::new();
 
     if let Some(global) = home_claude_dir().map(|p| p.join("CLAUDE.md")) {
         out.extend(read_claude_md(&global, None, None, "global", "claude-md"));
     }
-    if let Some(global) = dirs::home_dir().map(|h| h.join(".codex").join("AGENTS.md")) {
-        out.extend(read_claude_md(&global, None, None, "global", "agents-md"));
+    if let Some(home) = dirs::home_dir() {
+        for (file, kind) in [
+            (home.join(".codex").join("AGENTS.md"), "agents-md"),
+            (home.join(".copilot").join("copilot-instructions.md"), "copilot-md"),
+            (home.join(".gemini").join("GEMINI.md"), "gemini-md"),
+        ] {
+            out.extend(read_claude_md(&file, None, None, "global", kind));
+        }
     }
 
     let projects_dir = home_claude_dir().map(|p| p.join("projects"));
     for (name, path) in repo_paths {
         let root = Path::new(path);
-        for (file, kind) in [("CLAUDE.md", "claude-md"), ("AGENTS.md", "agents-md")] {
+        for (file, kind) in [
+            ("CLAUDE.md", "claude-md"),
+            ("AGENTS.md", "agents-md"),
+            (".github/copilot-instructions.md", "copilot-md"),
+            ("GEMINI.md", "gemini-md"),
+        ] {
             out.extend(read_claude_md(
                 &root.join(file),
                 Some(name.clone()),
@@ -203,8 +216,55 @@ pub fn scan_skills(repo_paths: &[(String, String)]) -> Vec<ConfigArtifact> {
         scan_skills_dir(&dir.join("skills"), Some(plugin), None, "plugin", &mut out);
     }
 
-    out.sort_by(|a, b| a.name.cmp(&b.name));
+    // Other agents read the same SKILL.md format from their own folders.
+    if let Some(home) = dirs::home_dir() {
+        for (agent, dir) in other_agent_skill_dirs(&home, true) {
+            let start = out.len();
+            scan_skills_dir(&dir, None, None, "global", &mut out);
+            tag_agent(&mut out[start..], agent);
+        }
+    }
+    for (name, path) in repo_paths {
+        for (agent, dir) in other_agent_skill_dirs(Path::new(path), false) {
+            let start = out.len();
+            scan_skills_dir(&dir, Some(name.clone()), Some(path.clone()), "repo", &mut out);
+            tag_agent(&mut out[start..], agent);
+        }
+    }
+
+    out.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.agent.cmp(&b.agent)));
     out
+}
+
+/// Skill folders of agents other than Claude Code, under a home folder
+/// (`global`) or a repo.
+fn other_agent_skill_dirs(root: &Path, global: bool) -> Vec<(&'static str, PathBuf)> {
+    let mut dirs = vec![
+        ("codex", root.join(".codex").join("skills")),
+        ("grok", root.join(".grok").join("skills")),
+        ("shared", root.join(".agents").join("skills")),
+    ];
+    if global {
+        dirs.extend([
+            ("copilot", root.join(".copilot").join("skills")),
+            ("grok", root.join(".grok").join("managed-skills")),
+            ("antigravity", root.join(".gemini").join("skills")),
+            ("antigravity", root.join(".gemini").join("antigravity").join("skills")),
+            ("antigravity", root.join(".gemini").join("config").join("skills")),
+        ]);
+    } else {
+        dirs.extend([
+            ("copilot", root.join(".github").join("skills")),
+            ("antigravity", root.join(".gemini").join("skills")),
+        ]);
+    }
+    dirs
+}
+
+fn tag_agent(items: &mut [ConfigArtifact], agent: &str) {
+    for i in items {
+        i.agent = Some(agent.to_string());
+    }
 }
 
 fn scan_skills_dir(
@@ -269,7 +329,24 @@ pub fn scan_agents(repo_paths: &[(String, String)]) -> Vec<ConfigArtifact> {
         scan_agents_dir(&dir.join("agents"), Some(plugin), None, "plugin", &mut out);
     }
 
-    out.sort_by(|a, b| a.name.cmp(&b.name));
+    // Copilot's custom agents (`*.agent.md`) and Grok Build's.
+    if let Some(home) = dirs::home_dir() {
+        for (agent, dir) in [("copilot", home.join(".copilot").join("agents")), ("grok", home.join(".grok").join("agents"))] {
+            let start = out.len();
+            scan_agents_dir(&dir, None, None, "global", &mut out);
+            tag_agent(&mut out[start..], agent);
+        }
+    }
+    for (name, path) in repo_paths {
+        let root = Path::new(path);
+        for (agent, dir) in [("copilot", root.join(".github").join("agents")), ("grok", root.join(".grok").join("agents"))] {
+            let start = out.len();
+            scan_agents_dir(&dir, Some(name.clone()), Some(path.clone()), "repo", &mut out);
+            tag_agent(&mut out[start..], agent);
+        }
+    }
+
+    out.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.agent.cmp(&b.agent)));
     out
 }
 
@@ -318,6 +395,7 @@ fn build_artifact(
         repo_path,
         path: path.to_string_lossy().to_string(),
         scope: scope.into(),
+        agent: None,
     })
 }
 
@@ -348,12 +426,65 @@ pub fn scan_hooks(repo_paths: &[(String, String)]) -> Vec<HookEntry> {
         }
     }
 
+    // Copilot (`hooks/*.json`), Grok Build (`hooks/*.json`) and Antigravity
+    // (`hooks.json`) use the same event → matcher → hooks layout.
+    let mut add = |file: &Path, agent: &str, repo: Option<(&String, &String)>| {
+        for mut h in read_hooks_from_settings(file).unwrap_or_default() {
+            h.agent = Some(agent.to_string());
+            h.scope = if repo.is_some() { "repo" } else { "global" }.into();
+            h.repo_name = repo.map(|r| r.0.clone());
+            h.repo_path = repo.map(|r| r.1.clone());
+            out.push(h);
+        }
+    };
+    let json_files = |dir: PathBuf| -> Vec<PathBuf> {
+        let mut files: Vec<PathBuf> = fs::read_dir(dir)
+            .map(|d| d.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "json")).collect())
+            .unwrap_or_default();
+        files.sort();
+        files
+    };
+    if let Some(home) = dirs::home_dir() {
+        for f in json_files(home.join(".copilot").join("hooks")) {
+            add(&f, "copilot", None);
+        }
+        for f in json_files(home.join(".grok").join("hooks")) {
+            add(&f, "grok", None);
+        }
+        add(&home.join(".gemini").join("config").join("hooks.json"), "antigravity", None);
+    }
+    for (name, path) in repo_paths {
+        let root = Path::new(path);
+        for f in json_files(root.join(".github").join("hooks")) {
+            add(&f, "copilot", Some((name, path)));
+        }
+        for f in json_files(root.join(".grok").join("hooks")) {
+            add(&f, "grok", Some((name, path)));
+        }
+        add(&root.join(".agents").join("hooks.json"), "antigravity", Some((name, path)));
+    }
+
     out.sort_by(|a, b| {
         a.event
             .cmp(&b.event)
             .then_with(|| a.command.cmp(&b.command))
     });
     out
+}
+
+/// A hook's command line, however the agent spells it: Claude's `command`,
+/// Copilot's `bash` / `powershell`, or an `exec` with `args`.
+fn hook_command(h: &Value) -> Option<String> {
+    let s = |k: &str| h.get(k).and_then(|v| v.as_str()).map(str::to_string);
+    s("command").or_else(|| s("bash")).or_else(|| s("powershell")).or_else(|| {
+        let exec = s("exec")?;
+        let args: Vec<&str> = h
+            .get("args")
+            .and_then(|a| a.as_array())
+            .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
+            .unwrap_or_default();
+        Some(std::iter::once(exec.as_str()).chain(args).collect::<Vec<_>>().join(" "))
+    })
 }
 
 /// Settings shape (relevant slice):
@@ -386,7 +517,7 @@ fn read_hooks_from_settings(path: &Path) -> Option<Vec<HookEntry>> {
             match hooks {
                 Some(hs) => {
                     for h in hs {
-                        if let Some(cmd) = h.get("command").and_then(|v| v.as_str()) {
+                        if let Some(cmd) = hook_command(h) {
                             out.push(HookEntry {
                                 event: event.clone(),
                                 matcher: matcher.clone(),
@@ -395,13 +526,14 @@ fn read_hooks_from_settings(path: &Path) -> Option<Vec<HookEntry>> {
                                 repo_path: None,
                                 scope: "repo".into(), // Filled by caller
                                 source_path: Some(path.to_string_lossy().into_owned()),
+                                agent: None,
                             });
                         }
                     }
                 }
                 None => {
                     // older format: { event: { command: "..." } } — best-effort
-                    if let Some(cmd) = item.get("command").and_then(|v| v.as_str()) {
+                    if let Some(cmd) = hook_command(item) {
                         out.push(HookEntry {
                             event: event.clone(),
                             matcher,
@@ -410,6 +542,7 @@ fn read_hooks_from_settings(path: &Path) -> Option<Vec<HookEntry>> {
                             repo_path: None,
                             scope: "repo".into(),
                             source_path: Some(path.to_string_lossy().into_owned()),
+                            agent: None,
                         });
                     }
                 }
@@ -872,6 +1005,8 @@ pub fn setup_for(repos: &[(String, String)]) -> Vec<RepoSetup> {
             completeness,
             has_agents_md: p.join("AGENTS.md").is_file(),
             has_cursor_rules: p.join(".cursor").join("rules").is_dir() || p.join(".cursorrules").is_file(),
+            has_copilot_instructions: p.join(".github").join("copilot-instructions.md").is_file(),
+            has_gemini_md: p.join("GEMINI.md").is_file(),
             has_mcp: p.join(".mcp.json").is_file() || p.join(".cursor").join("mcp.json").is_file(),
         });
     }

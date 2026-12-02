@@ -51,6 +51,17 @@ export interface AgentSources {
    * triggers an OS Keychain prompt for Chromium-based browsers on macOS.
    */
   cursorWeb: boolean;
+  /** GitHub Copilot CLI / desktop app / VS Code agent host (`~/.copilot`). */
+  copilot: boolean;
+  /** Grok Build's terminal agent (`~/.grok`). Its desktop app is `cursor`. */
+  grok: boolean;
+  /** Google Antigravity (`~/.gemini/antigravity*`). */
+  antigravity: boolean;
+  /**
+   * Opt-in: read Antigravity's plan limits from its running app or IDE (a
+   * local server reached with a token from its command line).
+   */
+  antigravityLimits: boolean;
   /**
    * One-shot migration sentinel. The Rust loader flips it to true after
    * force-enabling all known agents on first encounter, so any legacy
@@ -69,9 +80,12 @@ export interface InstalledAgents {
   claudeCode: boolean;
   codex: boolean;
   cursor: boolean;
+  copilot: boolean;
+  grok: boolean;
+  antigravity: boolean;
 }
 
-export type TrayPinnedProvider = "auto" | "claude" | "codex" | "cursor";
+export type TrayPinnedProvider = "auto" | "claude" | "codex" | "cursor" | "copilot" | "antigravity";
 
 /**
  * `fable` is Claude's Fable-scoped weekly cap; providers without one fall
@@ -112,6 +126,8 @@ export interface SidebarPrefs {
 
 export interface Settings {
   scanDirs: string[];
+  /** Folders inside `scanDirs` whose repos are skipped (absolute paths). */
+  excludeDirs: string[];
   apiKeys: {
     anthropic: string | null;
     openai: string | null;
@@ -339,6 +355,8 @@ export interface Session {
   /** Machine this row came from; absent for this machine. Set from a
    *  remote node's snapshot, never by the local scanners. */
   host?: string | null;
+  /** Which agent ran it ("claude" for sessions from older nodes). */
+  agent: LiveAgent;
   id: string;
   projectPath: string | null;
   projectName: string | null;
@@ -360,6 +378,9 @@ export interface Session {
 
 export interface ModelUsage {
   model: string;
+  /** The agent that ran it. The same model via Copilot and via Claude Code
+   *  are separate rows. */
+  agent: LiveAgent;
   sessions: number;
   costUsd: number;
   tokens: number;
@@ -402,6 +423,8 @@ export interface SessionEvent {
 }
 
 export interface SessionDetail {
+  /** Which agent ran it ("claude" from older builds). */
+  agent: LiveAgent;
   id: string;
   projectPath: string | null;
   projectName: string | null;
@@ -507,12 +530,15 @@ export interface ActiveProcess {
   host?: string | null;
   pid: number;
   name: string;
+  /** The agent this process belongs to. Absent from older nodes. */
+  agent?: LiveAgent | null;
   cwd: string | null;
   runtimeSec: number;
   memoryKb: number;
 }
 
-export type LiveAgent = "claude" | "codex" | "cursor";
+/** Mirrors `agents::Agent`. `cursor` is also Grok Build's desktop app. */
+export type LiveAgent = "claude" | "codex" | "cursor" | "copilot" | "grok" | "antigravity";
 
 export interface LiveEvent {
   /** Machine this row came from; absent for this machine. Set from a
@@ -621,9 +647,23 @@ export interface CodexStatusline {
   configPath: string;
 }
 
+/** A CLI whose status line runs one command LunoPeak can point at itself. */
+export interface CliStatusline {
+  available: boolean;
+  installed: boolean;
+  /** Someone else's status line, which LunoPeak won't replace. */
+  otherCommand: string | null;
+  blockedReason: string | null;
+  configPath: string;
+}
+
 export interface TerminalIntegrations {
   claude: ClaudeStatusline;
   codex: CodexStatusline;
+  /** Grok Build CLI (`[ui.status_line]` in ~/.grok/config.toml). */
+  grok: CliStatusline;
+  /** Antigravity's `agy` (`statusLine` in its settings.json). */
+  antigravity: CliStatusline;
 }
 
 export interface DashboardSummary {
@@ -648,8 +688,9 @@ export interface ClaudeMdEntry {
   topics: string[];
   /** Full file content. CLAUDE.md is generally small. */
   body: string;
-  /** CLAUDE.md, AGENTS.md, or one of Claude's auto-saved memory notes. */
-  kind: "claude-md" | "agents-md" | "memory";
+  /** CLAUDE.md, AGENTS.md, Copilot's copilot-instructions.md, GEMINI.md
+   *  (Antigravity), or one of Claude's auto-saved memory notes. */
+  kind: "claude-md" | "agents-md" | "copilot-md" | "gemini-md" | "memory";
   /** Frontmatter `description` (auto-memory notes carry one). */
   description: string | null;
   /** File mtime, epoch ms. */
@@ -666,6 +707,9 @@ export interface ConfigArtifact {
   path: string;
   /** Plugin artifacts carry the plugin's short name in `repoName` and no `repoPath`. */
   scope: "global" | "repo" | "plugin";
+  /** The agent that reads it, or "shared" for the cross-agent `.agents`
+   *  folders. Absent means Claude Code. */
+  agent?: LiveAgent | "shared" | null;
 }
 
 export interface HookEntry {
@@ -677,6 +721,8 @@ export interface HookEntry {
   scope: "global" | "repo";
   /** Absolute path of the settings.json that declared this hook. */
   sourcePath: string | null;
+  /** The agent that runs it. Absent means Claude Code. */
+  agent?: LiveAgent | null;
 }
 
 export type Severity = "info" | "warn" | "error";
@@ -737,6 +783,10 @@ export interface RepoSetup {
   hasCursorRules: boolean;
   /** `.mcp.json` or `.cursor/mcp.json`. */
   hasMcp: boolean;
+  /** `.github/copilot-instructions.md` (Copilot). */
+  hasCopilotInstructions?: boolean;
+  /** `GEMINI.md` (Antigravity). */
+  hasGeminiMd?: boolean;
 }
 
 export interface ListeningPort {
@@ -807,6 +857,8 @@ export type TimelineEvent =
       ts: number;
       /** Session id — the Replay link target. */
       id: string;
+      /** Which agent ran it ("claude" from older builds). */
+      agent?: LiveAgent;
       /** First prompt, trimmed. Null when the transcript has none. */
       title: string | null;
       project: string | null;
@@ -1004,9 +1056,14 @@ export interface UsageWindow {
    * the account is verified). Usage still accrues; there's no % to fill.
    */
   unlimited?: boolean;
+  /**
+   * What to call this window when it isn't the slot's usual 5-hour / weekly
+   * one: Copilot's "This month", an Antigravity quota group.
+   */
+  label?: string | null;
 }
 
-export type UsageProvider = "claude" | "codex" | "cursor";
+export type UsageProvider = "claude" | "codex" | "cursor" | "copilot" | "antigravity";
 
 export type UsageNoticeKind =
   | "rateLimited"
@@ -1118,6 +1175,14 @@ export interface PluginEntry {
   enabled: boolean;
 }
 
+/** One agent's setup at a glance (Copilot, Grok Build CLI, Antigravity). */
+export interface AgentSetupCard {
+  agent: LiveAgent;
+  /** The file or folder "Open" shows. */
+  path: string;
+  rows: { label: string; value: string }[];
+}
+
 export interface SetupOverview {
   claude: ClaudeConfig | null;
   codex: CodexConfig | null;
@@ -1125,6 +1190,8 @@ export interface SetupOverview {
   mcpServers: McpServerEntry[];
   plugins: PluginEntry[];
   repos: RepoSetup[];
+  /** Summary cards for Copilot, Grok Build CLI and Antigravity. */
+  others?: AgentSetupCard[];
 }
 
 export interface RepoOverviewEntry {

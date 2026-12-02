@@ -268,19 +268,20 @@ impl Hub {
         out
     }
 
-    /// Remote sessions from `agent` ("claude" / "codex"), newest first, with
-    /// their per-day and per-branch spend restored. Ids in `local_ids` (and
-    /// repeats across nodes) are dropped: the first copy wins.
+    /// Remote sessions from `agent` (an `agents::Agent` id, or every agent
+    /// for `None`), newest first, with their per-day and per-branch spend
+    /// restored. Ids in `local_ids` (and repeats across nodes) are dropped:
+    /// the first copy wins.
     pub fn sessions(
         &self,
         roots: &[impl AsRef<Path>],
         skip_id: Option<&str>,
-        agent: &str,
+        agent: Option<&str>,
         local_ids: &HashSet<String>,
     ) -> Vec<Session> {
         let mut out = Vec::new();
         self.each_new_session(roots, skip_id, local_ids, |label, r| {
-            if r.agent == agent {
+            if agent.is_none_or(|a| r.session.agent == a) {
                 let mut s = r.clone().into_session();
                 s.host = Some(label.to_string());
                 out.push(s);
@@ -555,6 +556,7 @@ mod tests {
     fn session(id: &str, end_ts: i64) -> Session {
         Session {
             host: None,
+            agent: "claude".into(),
             id: id.into(),
             project_path: None,
             project_name: None,
@@ -728,7 +730,7 @@ mod tests {
         assert!(!nodes[0].online);
         assert_eq!(nodes[0].sessions, 1);
         assert_eq!(
-            hub.sessions(&[root.path()], None, "claude", &HashSet::new())
+            hub.sessions(&[root.path()], None, Some("claude"), &HashSet::new())
                 .len(),
             1
         );
@@ -755,13 +757,13 @@ mod tests {
         let local: HashSet<String> = ["shared".to_string()].into();
 
         let hub = Hub::new();
-        let got = hub.sessions(&[root.path()], None, "claude", &local);
+        let got = hub.sessions(&[root.path()], None, Some("claude"), &local);
         let ids: Vec<_> = got
             .iter()
             .map(|s| (s.id.as_str(), s.host.as_deref().unwrap()))
             .collect();
         assert_eq!(ids, [("only-b", "b"), ("only-a", "a")]);
-        assert_eq!(hub.sessions(&[root.path()], None, "codex", &local).len(), 1);
+        assert_eq!(hub.sessions(&[root.path()], None, Some("codex"), &local).len(), 1);
     }
 
     #[test]
@@ -792,7 +794,7 @@ mod tests {
         let roots = [direct.path(), folder.path()];
         assert_eq!(hub.nodes(&roots, None).len(), 2);
         let ids: Vec<String> = hub
-            .sessions(&roots, None, "claude", &HashSet::new())
+            .sessions(&roots, None, Some("claude"), &HashSet::new())
             .into_iter()
             .map(|s| s.id)
             .collect();
@@ -812,7 +814,7 @@ mod tests {
         .unwrap();
         write(folder.path(), "box", "sessions.json", &later);
         let ids: Vec<String> = hub
-            .sessions(&roots, None, "claude", &HashSet::new())
+            .sessions(&roots, None, Some("claude"), &HashSet::new())
             .into_iter()
             .map(|s| s.id)
             .collect();
@@ -859,10 +861,10 @@ mod tests {
         let t = std::time::Instant::now();
         let nodes = hub.nodes(&[&root], me.as_deref());
         let live = hub.live(&[&root], me.as_deref());
-        let sessions = hub.sessions(&[&root], me.as_deref(), "claude", &HashSet::new());
+        let sessions = hub.sessions(&[&root], me.as_deref(), Some("claude"), &HashSet::new());
         println!("first read {:?} (skipping {me:?})", t.elapsed());
         let t = std::time::Instant::now();
-        hub.sessions(&[&root], me.as_deref(), "claude", &HashSet::new());
+        hub.sessions(&[&root], me.as_deref(), Some("claude"), &HashSet::new());
         println!("cached read {:?}", t.elapsed());
         for n in &nodes {
             println!("{n:?}");

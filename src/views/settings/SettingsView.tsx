@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { open, save } from "@tauri-apps/plugin-dialog";
@@ -212,9 +212,15 @@ export function SettingsView() {
         prevAgents.claudeCode !== nextAgents.claudeCode ||
         prevAgents.codex !== nextAgents.codex ||
         prevAgents.cursor !== nextAgents.cursor ||
-        prevAgents.cursorWeb !== nextAgents.cursorWeb;
+        prevAgents.cursorWeb !== nextAgents.cursorWeb ||
+        prevAgents.copilot !== nextAgents.copilot ||
+        prevAgents.grok !== nextAgents.grok ||
+        prevAgents.antigravity !== nextAgents.antigravity ||
+        prevAgents.antigravityLimits !== nextAgents.antigravityLimits;
+      // Excluded folders drop sessions and spend the same way.
+      const foldersChanged = (ctx?.prev?.excludeDirs ?? []).join("\n") !== next.excludeDirs.join("\n");
 
-      if (agentsChanged) {
+      if (agentsChanged || foldersChanged) {
         // Toggling an agent fundamentally changes which data sources feed
         // sessions / costs / activity / usage. The QueryClient runs with
         // `refetchOnMount: false` (see main.tsx), so plain `invalidateQueries`
@@ -228,6 +234,8 @@ export function SettingsView() {
           queries.costs.queryKey,
           queries.activeProcesses.queryKey,
           queries.liveActivity.queryKey,
+          queries.liveContexts.queryKey,
+          queries.machineCosts.queryKey,
           queries.usageLimits.queryKey,
           ["tool-stats"],
         ];
@@ -613,16 +621,23 @@ function AgentsCategory({ s, update, platform }: { s: Settings; update: Update; 
     );
   }, []);
 
-  // Only offer Cursor as a data source when it's actually installed. Optimistic
-  // while the probe is loading (undefined) — only hidden once we know it's absent.
+  // Only offer the newer agents as data sources when they're actually
+  // installed. Optimistic while the probe is loading (undefined) — only
+  // hidden once we know they're absent.
   const installed = useInstalledAgents();
   const showCursor = installed?.cursor !== false;
+  const shown = (a: "copilot" | "grok" | "antigravity") => installed?.[a] !== false;
   const dir = (name: string) => (home ? `${home.replace(/\/$/, "")}/${name}` : `~/${name}`);
 
   const setAgent = (key: keyof Settings["agents"], v: boolean) =>
     update((cur) => ({ ...cur, agents: { ...cur.agents, [key]: v } }));
 
-  const agent = (key: "claudeCode" | "codex" | "cursor", name: string, provider: string, path: string) => (
+  const agent = (
+    key: "claudeCode" | "codex" | "cursor" | "copilot" | "grok" | "antigravity",
+    name: string,
+    provider: string,
+    path: string,
+  ) => (
     <SettingRow
       label={name}
       hint={<span className="font-mono text-[11.5px]">{path}</span>}
@@ -646,7 +661,13 @@ function AgentsCategory({ s, update, platform }: { s: Settings; update: Update; 
   };
   const removeFolder = (path: string) => {
     const index = s.scanDirs.indexOf(path);
-    update((cur) => ({ ...cur, scanDirs: cur.scanDirs.filter((d) => d !== path) }));
+    // Its exclusions go with it, and come back with Undo.
+    const skipped = s.excludeDirs.filter((x) => isInside(x, path));
+    update((cur) => ({
+      ...cur,
+      scanDirs: cur.scanDirs.filter((d) => d !== path),
+      excludeDirs: cur.excludeDirs.filter((x) => !isInside(x, path)),
+    }));
     toast.success("Folder removed", path, {
       action: {
         label: "Undo",
@@ -655,11 +676,30 @@ function AgentsCategory({ s, update, platform }: { s: Settings; update: Update; 
             if (cur.scanDirs.includes(path)) return cur;
             const next = [...cur.scanDirs];
             next.splice(Math.min(index, next.length), 0, path);
-            return { ...cur, scanDirs: next };
+            const excludeDirs = [...cur.excludeDirs, ...skipped.filter((x) => !cur.excludeDirs.includes(x))];
+            return { ...cur, scanDirs: next, excludeDirs };
           }),
       },
     });
   };
+
+  const excludeIn = async (root: string) => {
+    if (!isTauri()) {
+      toast.info("Excluding folders needs the desktop app");
+      return;
+    }
+    const selected = await open({ directory: true, multiple: false, defaultPath: root });
+    if (typeof selected !== "string") return;
+    if (!isInside(selected, root)) {
+      toast.warning("Pick a folder inside this one", root);
+      return;
+    }
+    update((cur) =>
+      cur.excludeDirs.includes(selected) ? cur : { ...cur, excludeDirs: [...cur.excludeDirs, selected] },
+    );
+  };
+  const includeAgain = (path: string) =>
+    update((cur) => ({ ...cur, excludeDirs: cur.excludeDirs.filter((x) => x !== path) }));
 
   return (
     <>
@@ -669,15 +709,15 @@ function AgentsCategory({ s, update, platform }: { s: Settings; update: Update; 
       >
         {agent("claudeCode", "Claude Code", "claude", dir(".claude"))}
         {agent("codex", "Codex", "codex", dir(".codex"))}
-        {showCursor && agent("cursor", "Cursor", "cursor", dir(".cursor"))}
+        {showCursor && agent("cursor", "Cursor (Grok Build app)", "cursor", dir(".cursor"))}
         {showCursor && (
           <SettingRow
             className="pl-12"
             label="Read plan usage from cursor.com"
             hint={
               platform === "macos"
-                ? "Uses your browser sign-in. macOS asks for Keychain access the first time."
-                : "Uses your browser sign-in."
+                ? "Only when the grok CLI can't report your plan. Uses your browser sign-in; macOS asks for Keychain access the first time."
+                : "Only when the grok CLI can't report your plan. Uses your browser sign-in."
             }
             keywords="cursor web plan usage on-demand spend"
             dimmed={!s.agents.cursor}
@@ -691,9 +731,32 @@ function AgentsCategory({ s, update, platform }: { s: Settings; update: Update; 
             }
           />
         )}
+        {shown("grok") && agent("grok", "Grok Build CLI", "grok", dir(".grok"))}
+        {shown("copilot") && agent("copilot", "GitHub Copilot", "copilot", dir(".copilot"))}
+        {shown("antigravity") && agent("antigravity", "Antigravity", "antigravity", dir(".gemini/antigravity"))}
+        {shown("antigravity") && (
+          <SettingRow
+            className="pl-12"
+            label="Read plan limits from Antigravity"
+            hint="Asks the agy CLI, through your own Antigravity sign-in. Without agy, asks the Antigravity app while it's open."
+            keywords="antigravity plan limits quota weekly gemini"
+            dimmed={!s.agents.antigravity}
+            control={
+              <Switch
+                checked={s.agents.antigravityLimits}
+                disabled={!s.agents.antigravity}
+                onChange={(v) => setAgent("antigravityLimits", v)}
+                ariaLabel="Read plan limits from Antigravity"
+              />
+            }
+          />
+        )}
       </SettingsSection>
 
-      <SettingsSection title="Project folders" caption="LunoPeak looks for git repos inside these folders.">
+      <SettingsSection
+        title="Project folders"
+        caption="LunoPeak looks for git repos inside these folders. Exclude a folder inside one to leave out its repos, sessions and spend."
+      >
         {s.scanDirs.length === 0 ? (
           <SettingBlock keywords="project folders scan directories repos">
             <p className="m-0 text-[13px] text-zinc-500 dark:text-zinc-400">
@@ -702,16 +765,38 @@ function AgentsCategory({ s, update, platform }: { s: Settings; update: Update; 
           </SettingBlock>
         ) : (
           s.scanDirs.map((path) => (
-            <SettingRow
-              key={path}
-              label={<span className="font-mono text-[12.5px]">{path}</span>}
-              keywords={`${path} project folder scan directory`}
-              control={
-                <Button variant="ghost" onClick={() => removeFolder(path)}>
-                  Remove
-                </Button>
-              }
-            />
+            <Fragment key={path}>
+              <SettingRow
+                label={<span className="font-mono text-[12.5px]">{path}</span>}
+                keywords={`${path} project folder scan directory exclude`}
+                control={
+                  <div className="flex items-center gap-1">
+                    <Button variant="ghost" onClick={() => void excludeIn(path)}>
+                      Exclude a folder…
+                    </Button>
+                    <Button variant="ghost" onClick={() => removeFolder(path)}>
+                      Remove
+                    </Button>
+                  </div>
+                }
+              />
+              {s.excludeDirs
+                .filter((x) => isInside(x, path))
+                .map((x) => (
+                  <SettingRow
+                    key={x}
+                    className="pl-12"
+                    label={<span className="font-mono text-[12.5px]">{relativeTo(x, path)}</span>}
+                    hint="Skipped. Its repos, sessions and spend aren't counted."
+                    keywords={`${x} exclude excluded skip folder`}
+                    control={
+                      <Button variant="ghost" onClick={() => includeAgain(x)}>
+                        Include
+                      </Button>
+                    }
+                  />
+                ))}
+            </Fragment>
           ))
         )}
         <SettingBlock keywords="add project folder scan directory repos" className="py-2.5">
@@ -2202,4 +2287,22 @@ function AboutCategory({ s, platform }: { s: Settings; platform: Platform }) {
         )}
     </>
   );
+}
+
+/** Strip trailing separators; Windows paths compare case-insensitively. */
+function normPath(p: string): string {
+  const t = p.replace(/[\\/]+$/, "");
+  return /^[a-z]:|\\/i.test(t) ? t.toLowerCase() : t;
+}
+
+/** Whether `child` is a folder inside `parent` (not `parent` itself). */
+function isInside(child: string, parent: string): boolean {
+  const c = normPath(child);
+  const p = normPath(parent);
+  return c.startsWith(`${p}/`) || c.startsWith(`${p}\\`);
+}
+
+/** `child`'s path below `parent`: "/a/Sites/old" under "/a/Sites" → "old". */
+function relativeTo(child: string, parent: string): string {
+  return child.replace(/[\\/]+$/, "").slice(parent.replace(/[\\/]+$/, "").length + 1);
 }
