@@ -277,6 +277,82 @@ pub fn parse_session(id: &str, dir: &Path, transcript: Option<&Path>) -> Option<
     })
 }
 
+/// A session's events for Session replay and Transcripts. The transcript
+/// has no timestamps, so events are spread evenly over the session.
+pub fn detail(id: &str) -> Option<crate::models::SessionDetail> {
+    let root = agent_host_dir()?;
+    let dir = root.join("sessions").join(id);
+    let transcript = transcripts(&root).remove(id);
+    let session = parse_session(id, &dir, transcript.as_deref())?;
+    let events = transcript
+        .map(|t| read_events(&t, session.start_ts, session.end_ts))
+        .unwrap_or_default();
+    Some(super::tool_names::detail(session, events))
+}
+
+pub fn read_events(transcript: &Path, start: i64, end: i64) -> Vec<crate::models::SessionEvent> {
+    use super::tool_names::{args_object, canonical, clip, summarize};
+    use crate::models::SessionEvent;
+    let Ok(f) = std::fs::File::open(transcript) else { return Vec::new() };
+    let mut out: Vec<SessionEvent> = Vec::new();
+    for line in BufReader::new(f).lines().map_while(std::result::Result::ok) {
+        let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+        let role = v.get("role").and_then(Value::as_str).unwrap_or("");
+        let blocks = v.pointer("/message/content").and_then(Value::as_array).cloned().unwrap_or_default();
+        for b in blocks {
+            let empty = |kind: &str| SessionEvent {
+                ts: 0,
+                kind: kind.into(),
+                text: None,
+                tool_name: None,
+                tool_summary: None,
+                tool_result: None,
+                is_error: false,
+            };
+            match b.get("type").and_then(Value::as_str).unwrap_or("") {
+                "text" => {
+                    let raw = b.get("text").and_then(Value::as_str).unwrap_or("");
+                    let text = if role == "user" { clean_prompt(raw) } else { raw.trim().to_string() };
+                    if !text.is_empty() {
+                        let kind = if role == "user" { "user" } else { "assistant" };
+                        out.push(SessionEvent { text: Some(text), ..empty(kind) });
+                    }
+                }
+                "tool_use" | "tool_call" => {
+                    let tool = canonical(b.get("name").and_then(Value::as_str).unwrap_or(""));
+                    let args = args_object(b.get("input").or_else(|| b.get("arguments")));
+                    let summary = summarize(&tool, &args);
+                    out.push(SessionEvent { tool_name: Some(tool), tool_summary: Some(summary), ..empty("tool_use") });
+                }
+                "tool_result" => {
+                    let body = match b.get("content") {
+                        Some(Value::String(s)) => s.clone(),
+                        Some(Value::Array(parts)) => parts
+                            .iter()
+                            .filter_map(|p| p.get("text").and_then(Value::as_str))
+                            .collect::<Vec<_>>()
+                            .join("\n"),
+                        Some(other) => other.to_string(),
+                        None => String::new(),
+                    };
+                    out.push(SessionEvent {
+                        tool_result: Some(clip(&body, 2000)),
+                        is_error: b.get("is_error").and_then(Value::as_bool).unwrap_or(false),
+                        ..empty("tool_result")
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
+    let n = out.len().max(1) as i64;
+    let span = (end - start).max(0);
+    for (i, e) in out.iter_mut().enumerate() {
+        e.ts = start + span * i as i64 / n;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

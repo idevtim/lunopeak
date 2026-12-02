@@ -858,6 +858,7 @@ pub fn scan_detail(id: &str) -> Option<SessionDetail> {
         session_id.or_else(|| path.file_stem().map(|s| s.to_string_lossy().to_string()))?;
 
     Some(SessionDetail {
+        agent: crate::agents::Agent::Claude.id().to_string(),
         id: resolved_id,
         project_name: cwd.as_deref().and_then(|p| {
             Path::new(p)

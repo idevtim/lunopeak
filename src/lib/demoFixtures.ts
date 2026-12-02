@@ -173,7 +173,8 @@ export const sessions: Session[] = Array.from({ length: 12 }, (_, i) => {
   const startTs = (NOW - i * 5 * HOUR - 17 * MIN) * 1000;
   const dur = (12 * MIN + (i * 73) % (45 * MIN)) * 1000;
   return {
-    agent: "claude" as const,
+    // A mix of agents, so browser mode shows every icon and filter.
+    agent: (["claude", "claude", "codex", "claude", "copilot", "grok", "claude", "antigravity"] as const)[i % 8],
     id: `sess-${i + 1}`,
     projectPath: repoPath(repo.name),
     projectName: repo.name,
@@ -247,6 +248,7 @@ export const sessionStats: SessionStats = {
 export const sessionDetail = (id: string): SessionDetail => {
   const base = sessions.find((s) => s.id === id) ?? sessions[0];
   return {
+    agent: base.agent,
     id: base.id,
     projectPath: base.projectPath,
     projectName: base.projectName,

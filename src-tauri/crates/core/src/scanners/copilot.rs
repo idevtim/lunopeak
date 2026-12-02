@@ -375,6 +375,76 @@ pub fn parse_session(log: &Path) -> Option<Session> {
     })
 }
 
+/// A session's events for Session replay and Transcripts.
+pub fn detail(id: &str) -> Option<crate::models::SessionDetail> {
+    let root = session_state_dir()?;
+    let log = [root.join(id).join("events.jsonl"), root.join(format!("{id}.jsonl"))]
+        .into_iter()
+        .find(|p| p.is_file())?;
+    let session = parse_session(&log)?;
+    Some(super::tool_names::detail(session, read_events(&log)))
+}
+
+pub fn read_events(log: &Path) -> Vec<crate::models::SessionEvent> {
+    use crate::models::SessionEvent;
+    use super::tool_names::{args_object, canonical, clip, summarize};
+    let Ok(f) = File::open(log) else { return Vec::new() };
+    let mut out = Vec::new();
+    for line in BufReader::new(f).lines().map_while(std::result::Result::ok) {
+        let Ok(ev) = serde_json::from_str::<Value>(&line) else { continue };
+        let ts = ev.get("timestamp").and_then(Value::as_str).and_then(parse_ts).unwrap_or(0);
+        let data = ev.get("data").unwrap_or(&Value::Null);
+        let event = |kind: &str| SessionEvent {
+            ts,
+            kind: kind.into(),
+            text: None,
+            tool_name: None,
+            tool_summary: None,
+            tool_result: None,
+            is_error: false,
+        };
+        match ev.get("type").and_then(Value::as_str).unwrap_or("") {
+            "user.message" => {
+                if let Some(t) = str_at(data, "content") {
+                    out.push(SessionEvent { text: Some(t), ..event("user") });
+                }
+            }
+            "assistant.message" => {
+                if let Some(t) = str_at(data, "content").filter(|t| !t.trim().is_empty()) {
+                    out.push(SessionEvent { text: Some(t), ..event("assistant") });
+                }
+            }
+            "tool.execution_start" => {
+                let raw = str_at(data, "toolName").unwrap_or_default();
+                let tool = canonical(&raw);
+                let summary = summarize(&tool, &args_object(data.get("arguments")));
+                out.push(SessionEvent { tool_name: Some(tool), tool_summary: Some(summary), ..event("tool_use") });
+            }
+            "tool.execution_complete" => {
+                let result = data
+                    .get("result")
+                    .map(|r| match r {
+                        Value::String(s) => s.clone(),
+                        Value::Object(o) => o
+                            .get("content")
+                            .and_then(Value::as_str)
+                            .map(str::to_string)
+                            .unwrap_or_else(|| r.to_string()),
+                        other => other.to_string(),
+                    })
+                    .map(|r| clip(&r, 2000));
+                out.push(SessionEvent {
+                    tool_result: result,
+                    is_error: data.get("success").and_then(Value::as_bool) == Some(false),
+                    ..event("tool_result")
+                });
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 /// Fold one usage block into `usage`. Copilot's `inputTokens` includes the
 /// cache reads and writes, so the uncached part is what's left over.
 fn add_tokens(usage: &mut TokenUsage, u: &Value) {

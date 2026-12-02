@@ -421,6 +421,8 @@ export interface SessionEvent {
 }
 
 export interface SessionDetail {
+  /** Which agent ran it ("claude" from older builds). */
+  agent: LiveAgent;
   id: string;
   projectPath: string | null;
   projectName: string | null;

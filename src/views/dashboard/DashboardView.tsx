@@ -1,3 +1,4 @@
+import { AgentIcon } from "@/components/ui/AgentIcon";
 import { useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -377,6 +378,7 @@ export function DashboardView() {
               <ListCard title="Recent sessions" href="#/sessions" empty="No sessions yet." loading={!sessions.data && !sessions.isError}>
                 {(sessions.data ?? []).slice(0, 4).map((s) => (
                   <ListRow key={s.id}>
+                    <AgentIcon agent={s.agent} size={13} />
                     <div className="flex min-w-0 flex-1 flex-col gap-px">
                       <span className="truncate text-[13px] text-zinc-900 dark:text-zinc-100">
                         {s.projectName ?? "Untitled session"}

@@ -164,3 +164,94 @@ pub fn sessions(src: Sources, caches: &SessionCaches) -> anyhow::Result<Vec<Sess
     }
     Ok(out)
 }
+
+/// A session's replay from whichever enabled agent has it. Codex and Cursor
+/// keep no replayable log yet.
+pub fn session_detail(src: Sources, id: &str) -> Option<crate::models::SessionDetail> {
+    src.enabled().find_map(|agent| match agent {
+        Agent::Claude => scanners::sessions::scan_detail(id),
+        Agent::Copilot => scanners::copilot::detail(id),
+        Agent::Grok => scanners::grok::detail(id),
+        Agent::Antigravity => scanners::antigravity::detail(id),
+        Agent::Codex | Agent::Cursor => None,
+    })
+}
+
+/// Sessions whose conversation mentions `query`, most hits first, across
+/// every enabled agent with a readable log.
+pub fn search_transcripts(src: Sources, query: &str) -> Vec<crate::models::TranscriptMatch> {
+    use crate::models::TranscriptMatch;
+    let needle = query.trim().to_lowercase();
+    if needle.chars().count() < 2 {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let add = |out: &mut Vec<TranscriptMatch>, id: String, events: &[crate::models::SessionEvent]| {
+        let matches = text_hits(events, &needle);
+        if matches > 0 {
+            out.push(TranscriptMatch { session_id: id, matches });
+        }
+    };
+    for agent in src.enabled() {
+        match agent {
+            // Counts hits straight from its JSONL, and drops stale searches.
+            Agent::Claude => out.extend(scanners::sessions::search_transcripts(query)),
+            Agent::Copilot => {
+                let Some(root) = scanners::copilot::session_state_dir() else { continue };
+                for (log, _) in scanners::copilot::event_logs(&root) {
+                    let id = if log.ends_with("events.jsonl") {
+                        log.parent().and_then(|d| d.file_name())
+                    } else {
+                        log.file_stem()
+                    };
+                    if let Some(id) = id {
+                        add(&mut out, id.to_string_lossy().into_owned(), &scanners::copilot::read_events(&log));
+                    }
+                }
+            }
+            Agent::Grok => {
+                let Some(root) = scanners::grok::agent_host_dir() else { continue };
+                for (id, t) in scanners::grok::transcripts(&root) {
+                    add(&mut out, id, &scanners::grok::read_events(&t, 0, 0));
+                }
+            }
+            Agent::Antigravity => {
+                for (id, logs) in scanners::antigravity::log_dirs(&scanners::antigravity::roots()) {
+                    add(&mut out, id, &scanners::antigravity::read_events(&logs));
+                }
+            }
+            Agent::Codex | Agent::Cursor => {}
+        }
+    }
+    out.sort_by(|a, b| b.matches.cmp(&a.matches));
+    out
+}
+
+/// Case-insensitive occurrences of `needle` (already lowercase) in the
+/// user and assistant text of `events`.
+fn text_hits(events: &[crate::models::SessionEvent], needle: &str) -> u32 {
+    events
+        .iter()
+        .filter(|e| e.kind == "user" || e.kind == "assistant")
+        .filter_map(|e| e.text.as_deref())
+        .map(|t| t.to_lowercase().matches(needle).count() as u32)
+        .sum()
+}
+
+#[cfg(test)]
+mod tests {
+    /// `cargo test -p lunopeak-core detail_live -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn detail_live() {
+        let src = super::Sources::ALL;
+        for id in ["a56755bc-d14f-4cd1-8927-f5e1af6d54b7", "9aeffe68-7be1-41a7-abd9-a2ac9143f5c3", "61f151db-723d-45ff-b929-c091e9b53cf5"] {
+            let d = super::session_detail(src, id).expect(id);
+            println!("{id} {:?} ${:.4} events:", d.project_name, d.cost_usd);
+            for e in &d.events {
+                println!("  {} {} {:?} {:?}", e.ts, e.kind, e.text.as_deref().map(|t| &t[..t.len().min(50)]), e.tool_summary);
+            }
+        }
+        println!("search hello: {:?}", super::search_transcripts(src, "hello").iter().take(6).collect::<Vec<_>>());
+    }
+}

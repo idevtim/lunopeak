@@ -798,6 +798,9 @@ pub struct SessionEvent {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionDetail {
+    /// Which agent ran it (`agents::Agent` id).
+    #[serde(default = "default_session_agent")]
+    pub agent: String,
     pub id: String,
     pub project_path: Option<String>,
     pub project_name: Option<String>,

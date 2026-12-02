@@ -1,3 +1,4 @@
+import { AgentIcon } from "@/components/ui/AgentIcon";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronUp, ScrollText, Search } from "lucide-react";
@@ -8,7 +9,6 @@ import { useHashRoute } from "@/hooks/useHashRoute";
 import { Page, PageHeader } from "@/components/ui/Page";
 import { Bone, EmptyState, ErrorState, PageLoading } from "@/components/ui/PageStates";
 import { Button } from "@/components/ui/Button";
-import { ProviderIcon } from "@/components/ui/ProviderIcon";
 import { formatUsd, plural } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Session, SessionDetail, SessionEvent } from "@/types/api";
@@ -188,7 +188,7 @@ function ChatRow({
           : "hover:bg-black/[0.04] dark:hover:bg-white/[0.05]",
       )}
     >
-      <ProviderIcon provider="claude" size={13} className="mt-0.5 text-amber-600 dark:text-amber-400" />
+      <AgentIcon agent={s.agent} size={13} className="mt-0.5" />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span
           className={cn(

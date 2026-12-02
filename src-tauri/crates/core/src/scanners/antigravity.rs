@@ -343,6 +343,65 @@ pub fn parse_conversation(id: &str, logs: &Path, workspaces: &[String]) -> Optio
     })
 }
 
+/// A conversation's events for Session replay and Transcripts.
+pub fn detail(id: &str) -> Option<crate::models::SessionDetail> {
+    let roots = roots();
+    let (_, logs) = log_dirs(&roots).into_iter().find(|(cid, _)| cid == id)?;
+    let ws = workspaces(&roots);
+    let session = parse_conversation(id, &logs, ws.get(id).map(Vec::as_slice).unwrap_or(&[]))?;
+    Some(super::tool_names::detail(session, read_events(&logs)))
+}
+
+pub fn read_events(logs: &Path) -> Vec<crate::models::SessionEvent> {
+    use super::tool_names::{canonical, clip, summarize};
+    use crate::models::SessionEvent;
+    let mut out = Vec::new();
+    for step in read_steps(logs) {
+        let ts = step.get("created_at").and_then(Value::as_str).and_then(parse_ts).unwrap_or(0);
+        let content = step.get("content").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        let empty = |kind: &str| SessionEvent {
+            ts,
+            kind: kind.into(),
+            text: None,
+            tool_name: None,
+            tool_summary: None,
+            tool_result: None,
+            is_error: false,
+        };
+        let kind = step.get("type").and_then(Value::as_str).unwrap_or("");
+        match kind {
+            "USER_INPUT" => {
+                let text = user_request(&content);
+                if !text.is_empty() {
+                    out.push(SessionEvent { text: Some(text), ..empty("user") });
+                }
+            }
+            "PLANNER_RESPONSE" => {
+                if !content.is_empty() {
+                    out.push(SessionEvent { text: Some(content.clone()), ..empty("assistant") });
+                }
+                for call in step.get("tool_calls").and_then(Value::as_array).into_iter().flatten() {
+                    let tool = canonical(call.get("name").and_then(Value::as_str).unwrap_or(""));
+                    let summary = summarize(&tool, &tool_args(call));
+                    out.push(SessionEvent { tool_name: Some(tool), tool_summary: Some(summary), ..empty("tool_use") });
+                }
+            }
+            // Anything else the system logged after a call is its outcome.
+            "" | "CHECKPOINT" => {}
+            _ if !content.is_empty() => {
+                let status = step.get("status").and_then(Value::as_str).unwrap_or("");
+                out.push(SessionEvent {
+                    tool_result: Some(clip(&content, 2000)),
+                    is_error: matches!(status, "ERROR" | "FAILED" | "CANCELED"),
+                    ..empty("tool_result")
+                });
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 /// A tool call's arguments, which arrive as an object or a JSON string.
 pub fn tool_args(call: &Value) -> Value {
     match call.get("args") {

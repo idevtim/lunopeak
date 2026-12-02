@@ -975,31 +975,28 @@ pub async fn write_diagnostics_log(path: String, contents: String) -> Result<(),
 #[tauri::command]
 pub async fn get_sessions(
     app: AppHandle,
-    cache: State<'_, SessionsCache>,
+    caches: State<'_, SessionCaches>,
     settings_cache: State<'_, SettingsCache>,
 ) -> Result<Vec<Session>, String> {
-    if !claude_enabled(&app, settings_cache.inner()) {
-        return Ok(Vec::new());
-    }
-    let cache = cache.inner().clone();
-    blocking(move || scanners::sessions::scan_all(&cache).map_err(|e| e.to_string())).await
+    let src = sources(&app, settings_cache.inner());
+    let caches = caches.inner().clone();
+    blocking(move || {
+        let mut sessions = all_sessions(src, &caches)?;
+        sessions.sort_by(|a, b| b.end_ts.cmp(&a.end_ts));
+        Ok(sessions)
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn get_session_stats(
     app: AppHandle,
-    cache: State<'_, SessionsCache>,
+    caches: State<'_, SessionCaches>,
     settings_cache: State<'_, SettingsCache>,
 ) -> Result<SessionStats, String> {
-    if !claude_enabled(&app, settings_cache.inner()) {
-        return Ok(scanners::sessions::stats(&[]));
-    }
-    let cache = cache.inner().clone();
-    blocking(move || {
-        let sessions = scanners::sessions::scan_all(&cache).map_err(|e| e.to_string())?;
-        Ok(scanners::sessions::stats(&sessions))
-    })
-    .await
+    let src = sources(&app, settings_cache.inner());
+    let caches = caches.inner().clone();
+    blocking(move || Ok(scanners::sessions::stats(&all_sessions(src, &caches)?))).await
 }
 
 #[tauri::command]
@@ -1042,10 +1039,8 @@ pub async fn get_session_detail(
     settings_cache: State<'_, SettingsCache>,
     id: String,
 ) -> Result<Option<SessionDetail>, String> {
-    if !claude_enabled(&app, settings_cache.inner()) {
-        return Ok(None);
-    }
-    blocking(move || Ok(scanners::sessions::scan_detail(&id))).await
+    let src = sources(&app, settings_cache.inner());
+    blocking(move || Ok(lunopeak_core::feeds::session_detail(src, &id))).await
 }
 
 #[tauri::command]
@@ -1054,10 +1049,8 @@ pub async fn search_transcripts(
     settings_cache: State<'_, SettingsCache>,
     query: String,
 ) -> Result<Vec<TranscriptMatch>, String> {
-    if !claude_enabled(&app, settings_cache.inner()) {
-        return Ok(Vec::new());
-    }
-    blocking(move || Ok(scanners::sessions::search_transcripts(&query))).await
+    let src = sources(&app, settings_cache.inner());
+    blocking(move || Ok(lunopeak_core::feeds::search_transcripts(src, &query))).await
 }
 
 #[tauri::command]
@@ -1431,31 +1424,25 @@ pub async fn get_remote_live(
     blocking(move || Ok(hub.live(&root, me.as_deref()))).await
 }
 
-/// Claude sessions from other machines, minus any id this machine also has.
+/// Sessions from other machines, every agent, minus any id this machine
+/// also has.
 #[tauri::command]
 pub async fn get_remote_sessions(
     app: AppHandle,
     hub: State<'_, Hub>,
-    cache: State<'_, SessionsCache>,
+    caches: State<'_, SessionCaches>,
     settings_cache: State<'_, SettingsCache>,
 ) -> Result<Vec<Session>, String> {
     let Some((root, me)) = remote_root(&app, settings_cache.inner()) else {
         return Ok(Vec::new());
     };
-    let claude_on = claude_enabled(&app, settings_cache.inner());
+    let src = sources(&app, settings_cache.inner());
     let hub = hub.inner().clone();
-    let cache = cache.inner().clone();
+    let caches = caches.inner().clone();
     blocking(move || {
-        let local: std::collections::HashSet<String> = if claude_on {
-            scanners::sessions::scan_all(&cache)
-                .map_err(|e| e.to_string())?
-                .into_iter()
-                .map(|s| s.id)
-                .collect()
-        } else {
-            Default::default()
-        };
-        Ok(hub.sessions(&root, me.as_deref(), Some("claude"), &local))
+        let local: std::collections::HashSet<String> =
+            all_sessions(src, &caches)?.into_iter().map(|s| s.id).collect();
+        Ok(hub.sessions(&root, me.as_deref(), None, &local))
     })
     .await
 }
