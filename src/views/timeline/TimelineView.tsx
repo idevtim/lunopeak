@@ -1,3 +1,6 @@
+import { canReplay } from "@/lib/sessionNav";
+import { agentInfo } from "@/lib/agents";
+import { AgentIcon } from "@/components/ui/AgentIcon";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Clock, GitCommitHorizontal } from "lucide-react";
@@ -7,7 +10,6 @@ import { useHashRoute } from "@/hooks/useHashRoute";
 import { Page, PageHeader, Card, Mono } from "@/components/ui/Page";
 import { Segmented } from "@/components/ui/Segmented";
 import { Bone, EmptyState, ErrorState, PageLoading } from "@/components/ui/PageStates";
-import { ProviderIcon } from "@/components/ui/ProviderIcon";
 import { plural } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { TimelineEvent } from "@/types/api";
@@ -135,8 +137,13 @@ function TimelineRow({ event, first }: { event: TimelineEvent; first: boolean })
           <GitCommitHorizontal size={13} strokeWidth={2} />
         </span>
       ) : (
-        <span className="flex size-[26px] items-center justify-center rounded-full bg-amber-600/[0.12] text-amber-600 dark:text-amber-400">
-          <ProviderIcon provider="claude" size={12} />
+        <span
+          className={cn(
+            "flex size-[26px] items-center justify-center rounded-full",
+            agentInfo(event.agent ?? "claude").accent.chip,
+          )}
+        >
+          <AgentIcon agent={event.agent ?? "claude"} size={12} />
         </span>
       )}
       <div className="flex min-w-0 flex-col gap-px">
@@ -144,8 +151,8 @@ function TimelineRow({ event, first }: { event: TimelineEvent; first: boolean })
           {isCommit
             ? event.subject
             : event.title
-              ? `Claude started “${event.title}”`
-              : "Claude started a session"}
+              ? `${agentInfo(event.agent ?? "claude").short} started “${event.title}”`
+              : `${agentInfo(event.agent ?? "claude").short} started a session`}
         </span>
         <span className="truncate text-xs text-zinc-500 dark:text-zinc-400">
           {isCommit ? event.repo : (event.project ?? "Unknown folder")}
@@ -155,7 +162,7 @@ function TimelineRow({ event, first }: { event: TimelineEvent; first: boolean })
         <Mono className="text-zinc-500 dark:text-zinc-400" title={event.author}>
           {event.sha.slice(0, 7)}
         </Mono>
-      ) : (
+      ) : canReplay({ host: null, agent: event.agent ?? "claude" }) ? (
         <button
           type="button"
           onClick={() => navigateTo("session-replay", { id: event.id })}
@@ -163,6 +170,8 @@ function TimelineRow({ event, first }: { event: TimelineEvent; first: boolean })
         >
           Replay
         </button>
+      ) : (
+        <span />
       )}
     </div>
   );

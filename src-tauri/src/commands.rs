@@ -742,6 +742,11 @@ pub async fn open_in_codex(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub async fn open_in_agent(agent: String, path: String) -> Result<(), String> {
+    blocking(move || scanners::processes::open_in_agent(&agent, &path)).await
+}
+
+#[tauri::command]
 pub async fn open_in_cursor(path: String) -> Result<(), String> {
     blocking(move || scanners::processes::open_in_cursor(&path)).await
 }
@@ -1935,21 +1940,17 @@ pub async fn get_diffs(
 #[tauri::command]
 pub async fn get_timeline(
     app: AppHandle,
-    cache: State<'_, SessionsCache>,
+    caches: State<'_, SessionCaches>,
     settings_cache: State<'_, SettingsCache>,
     repo_cache: State<'_, RepoCache>,
 ) -> Result<Vec<TimelineEvent>, String> {
-    let claude_on = claude_enabled(&app, settings_cache.inner());
-    let cache = cache.inner().clone();
+    let src = sources(&app, settings_cache.inner());
+    let caches = caches.inner().clone();
     let settings_cache = settings_cache.inner().clone();
     let repo_cache = repo_cache.inner().clone();
     blocking(move || {
         let repos = repo_index(&app, &settings_cache, &repo_cache)?;
-        let sessions = if claude_on {
-            scanners::sessions::scan_all(&cache).map_err(|e| e.to_string())?
-        } else {
-            Vec::new()
-        };
+        let sessions = all_sessions(src, &caches)?;
         Ok(scanners::git_log::timeline(&sessions, &repos))
     })
     .await
@@ -1958,21 +1959,17 @@ pub async fn get_timeline(
 #[tauri::command]
 pub async fn get_repo_activity(
     app: AppHandle,
-    cache: State<'_, SessionsCache>,
+    caches: State<'_, SessionCaches>,
     settings_cache: State<'_, SettingsCache>,
     repo_cache: State<'_, RepoCache>,
 ) -> Result<Vec<RepoActivity>, String> {
-    let claude_on = claude_enabled(&app, settings_cache.inner());
-    let cache = cache.inner().clone();
+    let src = sources(&app, settings_cache.inner());
+    let caches = caches.inner().clone();
     let settings_cache = settings_cache.inner().clone();
     let repo_cache = repo_cache.inner().clone();
     blocking(move || {
         let repos = repo_index(&app, &settings_cache, &repo_cache)?;
-        let sessions = if claude_on {
-            scanners::sessions::scan_all(&cache).map_err(|e| e.to_string())?
-        } else {
-            Vec::new()
-        };
+        let sessions = all_sessions(src, &caches)?;
         Ok(scanners::git_log::repo_activity(&sessions, &repos))
     })
     .await

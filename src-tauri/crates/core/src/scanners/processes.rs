@@ -725,6 +725,21 @@ pub fn open_in_codex(path: &str) -> Result<(), String> {
     open_in_terminal_with_command(path, "codex")
 }
 
+/// A terminal at `path` running the agent's CLI: `copilot`, `grok` (Grok
+/// Build) or `agy` (Antigravity). Claude, Codex and Cursor have their own.
+pub fn open_in_agent(agent: &str, path: &str) -> Result<(), String> {
+    let cli = match crate::agents::Agent::from_id(agent) {
+        Some(crate::agents::Agent::Claude) => "claude",
+        Some(crate::agents::Agent::Codex) => "codex",
+        Some(crate::agents::Agent::Copilot) => "copilot",
+        Some(crate::agents::Agent::Grok) => "grok",
+        Some(crate::agents::Agent::Antigravity) => "agy",
+        Some(crate::agents::Agent::Cursor) => return open_in_cursor(path),
+        None => return Err(format!("unknown agent {agent}")),
+    };
+    open_in_terminal_with_command(path, cli)
+}
+
 /// Opens the repo directory in Cursor's GUI app. Cursor doesn't have a chat
 /// CLI to wrap the way Claude and Codex do, so the most useful entry point
 /// is `cursor <path>` — its bundled CLI launcher (installed via the in-app

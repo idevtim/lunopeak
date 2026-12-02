@@ -841,6 +841,8 @@ export type TimelineEvent =
       ts: number;
       /** Session id — the Replay link target. */
       id: string;
+      /** Which agent ran it ("claude" from older builds). */
+      agent?: LiveAgent;
       /** First prompt, trimmed. Null when the transcript has none. */
       title: string | null;
       project: string | null;

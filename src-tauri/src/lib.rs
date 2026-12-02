@@ -296,6 +296,7 @@ pub fn run() {
             commands::open_in_vscode,
             commands::open_in_claude,
             commands::open_in_codex,
+            commands::open_in_agent,
             commands::open_in_cursor,
             commands::open_path_in_editor,
             commands::get_available_editors,

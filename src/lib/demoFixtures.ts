@@ -1135,7 +1135,7 @@ export const repoBranches = (path: string): BranchInfo[] => {
 export const timeline: TimelineEvent[] = [
   { kind: "session", ts: NOW - 30 * MIN, id: "sess-1", title: SESSION_PROMPTS[0], project: REPOS[0].name, model: "claude-opus-5", costUsd: 0.28, messageCount: 22 },
   { kind: "commit",  ts: NOW -  2 * HOUR, repo: REPOS[0].name, sha: "a1ef98a", author: "timothy", subject: COMMIT_SUBJECTS[0] },
-  { kind: "session", ts: NOW -  4 * HOUR, id: "sess-2", title: SESSION_PROMPTS[1], project: REPOS[1].name, model: "gpt-5-codex",      costUsd: 0.31, messageCount: 14 },
+  { kind: "session", ts: NOW -  4 * HOUR, id: "sess-2", agent: "codex", title: SESSION_PROMPTS[1], project: REPOS[1].name, model: "gpt-5-codex",      costUsd: 0.31, messageCount: 14 },
   { kind: "commit",  ts: NOW -  6 * HOUR, repo: REPOS[2].name, sha: "7c0c898", author: "timothy", subject: COMMIT_SUBJECTS[2] },
   { kind: "session", ts: NOW -  9 * HOUR, id: "sess-3", title: SESSION_PROMPTS[2], project: REPOS[3].name, model: "claude-sonnet-5", costUsd: 0.62, messageCount: 31 },
 ];

@@ -1271,6 +1271,9 @@ pub enum TimelineEvent {
         ts: i64,
         /// Session id — the Replay link's target.
         id: String,
+        /// Which agent ran it.
+        #[serde(default = "default_session_agent")]
+        agent: String,
         /// First prompt, trimmed. None when the transcript has none.
         title: Option<String>,
         project: Option<String>,
