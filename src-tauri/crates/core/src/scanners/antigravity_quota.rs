@@ -1,7 +1,8 @@
 //! Antigravity's plan limits. First from `agy usage --json`, the CLI's own
 //! quota report through its own sign-in (as Copilot's go through `gh`): no
 //! app needs to be open and LunoPeak never sees a Google credential. When
-//! `agy` isn't installed, from the language server the desktop app runs.
+//! `agy` isn't installed or fails (offline, signed out, a 10 s stall), from
+//! the language server the desktop app runs, if it's Antigravity's.
 //! That server listens on random localhost ports and checks a CSRF token it
 //! receives on its command line (`--csrf_token`), so this finds
 //! `language_server*` processes, takes the token from their arguments, finds
@@ -109,6 +110,11 @@ fn servers() -> Vec<Server> {
             continue;
         }
         let args: Vec<String> = proc_.cmd().iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        // Other Codeium-based editors (Windsurf) run a `language_server` too;
+        // only Antigravity's gets its token.
+        if !is_antigravity(proc_.exe(), &args) {
+            continue;
+        }
         let Some(token) = flag(&args, "--csrf_token") else { continue };
         let ports = listening_ports(pid.as_u32());
         if !ports.is_empty() {
@@ -116,6 +122,13 @@ fn servers() -> Vec<Server> {
         }
     }
     out
+}
+
+/// Whether a `language_server` process is Antigravity's: it runs from an
+/// Antigravity install, or was started with Antigravity's data folder.
+fn is_antigravity(exe: Option<&std::path::Path>, args: &[String]) -> bool {
+    let has = |s: &str| s.to_ascii_lowercase().contains("antigravity");
+    exe.is_some_and(|p| has(&p.to_string_lossy())) || flag(args, "--app_data_dir").is_some_and(|d| has(&d))
 }
 
 /// `--name value` or `--name=value`.
@@ -374,6 +387,21 @@ mod tests {
         assert_eq!(p.five_hour.resets_at, Some(1_796_768_371));
         assert!(parse_cli(r#"{"status":"ERROR"}"#).is_none());
         assert!(parse_cli("not json").is_none());
+    }
+
+    #[test]
+    fn only_antigravitys_language_server() {
+        use std::path::Path;
+        let args = |dir: &str| -> Vec<String> {
+            ["language_server_macos_arm", "--csrf_token", "t", &format!("--app_data_dir={dir}")].map(String::from).to_vec()
+        };
+        let agy = Path::new("/Applications/Antigravity.app/Contents/Resources/bin/language_server");
+        let windsurf = Path::new("/Applications/Windsurf.app/Contents/Resources/app/extensions/windsurf/bin/language_server_macos_arm");
+        assert!(is_antigravity(Some(agy), &args("antigravity")));
+        // Moved or renamed install, still Antigravity's data folder.
+        assert!(is_antigravity(Some(Path::new("/opt/x/language_server")), &args("antigravity")));
+        assert!(!is_antigravity(Some(windsurf), &args("windsurf")));
+        assert!(!is_antigravity(None, &args("codeium")));
     }
 
     #[test]

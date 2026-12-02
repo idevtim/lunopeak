@@ -103,6 +103,34 @@ fn now_secs() -> i64 {
 
 /// Write via a sibling temp file + rename so a reader (Claude Code watches its
 /// settings file) never sees a half-written document.
+/// A copy of `path` beside it (`<name>.lunopeak-bak`) before LunoPeak
+/// changes it, as the Claude Code install keeps of `settings.json`.
+fn backup(path: &Path) {
+    if let (true, Some(name)) = (path.is_file(), path.file_name()) {
+        let _ = std::fs::copy(path, path.with_file_name(format!("{}.lunopeak-bak", name.to_string_lossy())));
+    }
+}
+
+/// `v` as JSON in `original`'s indentation (two spaces for a new file), with
+/// its trailing newline, so an edit doesn't reformat the user's file.
+fn json_like(v: &Value, original: &str) -> Result<String> {
+    use serde::Serialize;
+    let indent = original
+        .lines()
+        .skip(1)
+        .map(|l| l.chars().take_while(|c| *c == ' ' || *c == '\t').collect::<String>())
+        .find(|ws| !ws.is_empty())
+        .unwrap_or_else(|| "  ".into());
+    let mut buf = Vec::new();
+    let mut ser = serde_json::Serializer::with_formatter(&mut buf, serde_json::ser::PrettyFormatter::with_indent(indent.as_bytes()));
+    v.serialize(&mut ser)?;
+    let mut out = String::from_utf8(buf)?;
+    if original.is_empty() || original.ends_with('\n') {
+        out.push('\n');
+    }
+    Ok(out)
+}
+
 fn write_atomic(path: &Path, contents: &str) -> Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -1215,8 +1243,8 @@ fn install_grok_at(path: &Path, exe: &str) -> Result<()> {
     // Once a second, so the owl animates.
     line["refresh_interval"] = toml_edit::value(1);
     ui.insert("status_line", toml_edit::Item::Table(line));
-    std::fs::write(path, doc.to_string())?;
-    Ok(())
+    backup(path);
+    write_atomic(path, &doc.to_string())
 }
 
 fn uninstall_grok_at(path: &Path) -> Result<()> {
@@ -1231,8 +1259,8 @@ fn uninstall_grok_at(path: &Path) -> Result<()> {
             doc.remove("ui");
         }
     }
-    std::fs::write(path, doc.to_string())?;
-    Ok(())
+    backup(path);
+    write_atomic(path, &doc.to_string())
 }
 
 fn agy_command(settings: &Value) -> Option<String> {
@@ -1240,9 +1268,11 @@ fn agy_command(settings: &Value) -> Option<String> {
 }
 
 fn install_agy_at(path: &Path, exe: &str) -> Result<()> {
-    let mut settings: Value = match std::fs::read_to_string(path) {
-        Ok(raw) => serde_json::from_str(&raw).context("Antigravity's settings.json isn't valid JSON")?,
-        Err(_) => serde_json::json!({}),
+    let raw = std::fs::read_to_string(path).unwrap_or_default();
+    let mut settings: Value = if raw.trim().is_empty() {
+        serde_json::json!({})
+    } else {
+        serde_json::from_str(&raw).context("Antigravity's settings.json isn't valid JSON")?
     };
     if let Some(other) = agy_command(&settings).filter(|c| !is_ours(c)) {
         bail!("Antigravity already runs a status line ({other}). Turn it off with /statusline delete first.");
@@ -1256,8 +1286,8 @@ fn install_agy_at(path: &Path, exe: &str) -> Result<()> {
             "enabled": true,
         }),
     );
-    std::fs::write(path, serde_json::to_string_pretty(&settings)?)?;
-    Ok(())
+    backup(path);
+    write_atomic(path, &json_like(&settings, &raw)?)
 }
 
 fn uninstall_agy_at(path: &Path) -> Result<()> {
@@ -1269,8 +1299,8 @@ fn uninstall_agy_at(path: &Path) -> Result<()> {
     if let Some(obj) = settings.as_object_mut() {
         obj.remove("statusLine");
     }
-    std::fs::write(path, serde_json::to_string_pretty(&settings)?)?;
-    Ok(())
+    backup(path);
+    write_atomic(path, &json_like(&settings, &raw)?)
 }
 
 fn cli_status(path: Option<PathBuf>, command: impl Fn(&Path) -> Option<String>) -> CliStatusline {
@@ -1459,6 +1489,35 @@ mod cli_tests {
         uninstall_agy_at(&path).unwrap();
         let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert!(v.get("statusLine").is_none() && v["trustedWorkspaces"][0] == "/w");
+    }
+
+    #[test]
+    fn edits_keep_a_backup_and_the_files_own_layout() {
+        let dir = tempfile::tempdir().unwrap();
+        // agy: four-space indent and a trailing newline survive, keys keep
+        // their order, and the original is kept beside it.
+        let agy = dir.path().join("settings.json");
+        let original = "{\n    \"zeta\": 1,\n    \"alpha\": [\n        \"/w\"\n    ]\n}\n";
+        std::fs::write(&agy, original).unwrap();
+        install_agy_at(&agy, "/x/LunoPeak").unwrap();
+        assert_eq!(std::fs::read_to_string(dir.path().join("settings.json.lunopeak-bak")).unwrap(), original);
+        uninstall_agy_at(&agy).unwrap();
+        assert_eq!(std::fs::read_to_string(&agy).unwrap(), original);
+
+        // grok: comments stay (toml_edit), and there's a backup too.
+        let grok = dir.path().join("config.toml");
+        let toml = "# mine\n[cli]\nchannel = \"unified\" # keep\n";
+        std::fs::write(&grok, toml).unwrap();
+        install_grok_at(&grok, "/x/LunoPeak").unwrap();
+        assert_eq!(std::fs::read_to_string(dir.path().join("config.toml.lunopeak-bak")).unwrap(), toml);
+        uninstall_grok_at(&grok).unwrap();
+        assert_eq!(std::fs::read_to_string(&grok).unwrap(), toml);
+
+        // A new file gets two spaces and no backup.
+        let fresh = dir.path().join("new.json");
+        install_agy_at(&fresh, "/x/LunoPeak").unwrap();
+        assert!(std::fs::read_to_string(&fresh).unwrap().starts_with("{\n  \"statusLine\""));
+        assert!(!dir.path().join("new.json.lunopeak-bak").exists());
     }
 }
 
