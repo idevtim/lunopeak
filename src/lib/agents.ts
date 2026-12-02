@@ -80,15 +80,16 @@ export const AGENTS: Record<LiveAgent, AgentInfo> = {
     label: "GitHub Copilot",
     short: "Copilot",
     icon: "copilot",
+    // GitHub's Copilot purple.
     accent: {
-      text: "text-indigo-600 dark:text-indigo-400",
-      chip: "bg-indigo-500/15 dark:bg-indigo-500/20",
-      bar: "bg-gradient-to-r from-indigo-500 to-blue-600",
+      text: "text-purple-600 dark:text-purple-400",
+      chip: "bg-purple-500/15 dark:bg-purple-500/20",
+      bar: "bg-gradient-to-r from-purple-500 to-violet-600",
     },
     accentSecondary: {
-      text: "text-indigo-500/80",
-      chip: "bg-indigo-500/10",
-      bar: "bg-gradient-to-r from-indigo-400/80 to-indigo-600/80",
+      text: "text-violet-500/80",
+      chip: "bg-violet-500/10",
+      bar: "bg-gradient-to-r from-violet-400/80 to-violet-600/80",
     },
   },
   grok: {
@@ -111,16 +112,18 @@ export const AGENTS: Record<LiveAgent, AgentInfo> = {
     id: "antigravity",
     label: "Antigravity",
     short: "Antigravity",
-    icon: "gemini",
+    icon: "antigravity",
+    // Google blue, with the logo's red/yellow/green crown on its mark
+    // (`ProviderIcon` reads `--agy-fill`).
     accent: {
-      text: "text-fuchsia-600 dark:text-fuchsia-400",
-      chip: "bg-fuchsia-500/15 dark:bg-fuchsia-500/20",
-      bar: "bg-gradient-to-r from-fuchsia-500 to-purple-500",
+      text: "text-[#3186ff] dark:text-[#6aa5ff] [--agy-fill:linear-gradient(200deg,#fc413d_12%,#ffbb00_27%,#00b95c_40%,#3186ff_58%)]",
+      chip: "bg-[#3186ff]/15 dark:bg-[#3186ff]/20",
+      bar: "bg-gradient-to-r from-[#3186ff] to-[#1f6bea]",
     },
     accentSecondary: {
-      text: "text-purple-500/80",
-      chip: "bg-purple-500/10",
-      bar: "bg-gradient-to-r from-purple-400/80 to-purple-600/80",
+      text: "text-[#3186ff]/80",
+      chip: "bg-[#3186ff]/10",
+      bar: "bg-gradient-to-r from-[#3186ff]/60 to-[#1f6bea]/60",
     },
   },
 };

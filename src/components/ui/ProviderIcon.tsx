@@ -1,5 +1,4 @@
 import type { CSSProperties } from "react";
-import { Bot } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /// Brand mark for known agent providers. All marks render via CSS mask so
@@ -19,20 +18,21 @@ export function ProviderIcon({
   const src =
     key === "claude" || key === "anthropic" ? "/icons/anthropic.png" :
     key === "codex" || key === "openai" ? "/icons/openai.png" :
-    key === "gemini" || key === "antigravity" || key === "agy" ? "/icons/gemini.svg" :
+    key === "gemini" ? "/icons/gemini.svg" :
+    key === "antigravity" || key === "agy" ? "/icons/antigravity.svg" :
+    key === "copilot" || key === "github copilot" ? "/icons/copilot.svg" :
     key === "xai" || key === "grok" ? "/icons/xai.svg" :
     key === "cursor" ? "/icons/cursor.png" :
     key === "ollama" ? "/icons/ollama.svg" :
     null;
-  // No Copilot mark is bundled yet; a neutral glyph keeps rows aligned.
-  if (!src && (key === "copilot" || key === "github copilot")) {
-    return <Bot aria-hidden size={size} strokeWidth={1.75} className={cn("shrink-0", className)} />;
-  }
   if (!src) return null;
 
   const style: CSSProperties = {
     width: size,
     height: size,
+    // Antigravity's arch is multicolored. Its accent class sets `--agy-fill`
+    // to the brand gradient; under a neutral class it stays one color.
+    ...(src === "/icons/antigravity.svg" ? { background: "var(--agy-fill, currentColor)" } : {}),
     WebkitMaskImage: `url("${src}")`,
     maskImage: `url("${src}")`,
     WebkitMaskRepeat: "no-repeat",
