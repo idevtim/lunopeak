@@ -166,13 +166,12 @@ export function SetupView() {
 
       <AgentCards data={data} installed={installed} onOpen={openInEditor} />
 
-      <div className="grid grid-cols-1 items-start gap-3 lg:grid-cols-2">
-        <div className="flex flex-col gap-3">
-          <McpCard servers={data.mcpServers} />
-          {hasClaude && <PluginsCard plugins={data.plugins} />}
-        </div>
-        <RepoChecksCard repos={data.repos} servers={data.mcpServers} />
+      <div className={cn("grid grid-cols-1 items-start gap-3", hasClaude && "lg:grid-cols-2")}>
+        <McpCard servers={data.mcpServers} />
+        {hasClaude && <PluginsCard plugins={data.plugins} />}
       </div>
+      {/* Full width: one column per agent's instruction file. */}
+      <RepoChecksCard repos={data.repos} servers={data.mcpServers} />
     </Page>
   );
 }

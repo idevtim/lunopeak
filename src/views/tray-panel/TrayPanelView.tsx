@@ -947,7 +947,11 @@ export function resetLabel(resetsAt: number | null): string {
   const diff = resetsAt * 1000 - Date.now();
   if (diff <= 0) return "Resetting now";
   if (diff < DAY_MS) return `Resets in ${duration(diff)}`;
-  return `Resets ${weekday(new Date(resetsAt * 1000))}`;
+  const at = new Date(resetsAt * 1000);
+  // A weekday only names the right day within the week (Copilot's monthly
+  // allowance resets weeks out).
+  if (diff >= 6 * DAY_MS) return `Resets ${at.toLocaleDateString(undefined, { month: "short", day: "numeric" })}`;
+  return `Resets ${weekday(at)}`;
 }
 
 /** Banner tail: " It resets at 3:40 PM, in 2h 10m." (leading space included). */
@@ -957,6 +961,7 @@ export function resetSentence(resetsAt: number | null): string {
   const diff = at.getTime() - Date.now();
   if (diff <= 0) return " It's resetting now.";
   if (diff < DAY_MS) return ` It resets at ${clock(at)}, in ${duration(diff)}.`;
+  if (diff >= 6 * DAY_MS) return ` It resets ${at.toLocaleDateString(undefined, { month: "long", day: "numeric" })}.`;
   return ` It resets ${weekday(at)} at ${clock(at)}.`;
 }
 

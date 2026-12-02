@@ -231,7 +231,8 @@ function CliStatuslineRow({
       label={`Show in ${name}`}
       hint={
         <>
-          Sets {where} in <Code>{status.configPath}</Code> and leaves the rest alone. {restart}
+          Sets {where} in <Code>{status.configPath.replace(/^\/(Users|home)\/[^/]+/, "~")}</Code> and leaves the
+          rest alone. {restart}
         </>
       }
       keywords={`terminal status line ${name}`}

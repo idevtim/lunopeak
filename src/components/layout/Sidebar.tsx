@@ -330,7 +330,9 @@ function PlanUsageCard({
                 }}
               >
                 <ProviderIcon provider={r.provider} size={12} className={accent.text} />
-                <span className="w-[46px]">{providerLabel(r.provider)}</span>
+                <span className="w-[66px] shrink-0 truncate whitespace-nowrap" title={providerLabel(r.provider)}>
+                  {providerLabel(r.provider)}
+                </span>
                 <span className="h-1 flex-1 overflow-hidden rounded-full bg-black/[0.07] dark:bg-white/[0.08]">
                   <span
                     className={cn("block h-full rounded-full transition-[width] duration-600 ease-[cubic-bezier(.2,.8,.2,1)]", accent.bar)}
