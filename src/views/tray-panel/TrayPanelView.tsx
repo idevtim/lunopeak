@@ -24,6 +24,8 @@ import { formatCount, formatUsd } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { LiveContext, ProviderUsage, UsageProvider, UsageWindow } from "@/types/api";
 import {
+  hasData,
+  windowTooltip,
   type Accent,
   cardSurface,
   GroupLabel,
@@ -368,12 +370,15 @@ export function limitWindows(p: ProviderUsage): Array<{ scope: string; w: UsageW
       ? [{ scope: "this billing period", w: p.fiveHour }]
       : [];
   }
+  // A window that names itself (Copilot's month, an Antigravity quota group)
+  // is described by that name.
+  const scope = (w: UsageWindow, usual: string) => (w.label ? w.label.toLowerCase() : usual);
   return [
     // Ultra has no 5-hour limit, so there's nothing to warn about.
-    ...(p.fiveHour.unlimited ? [] : [{ scope: "this session", w: p.fiveHour }]),
-    { scope: "this week", w: p.weekly },
+    ...(p.fiveHour.unlimited ? [] : [{ scope: scope(p.fiveHour, "this session"), w: p.fiveHour }]),
+    ...(hasData(p.weekly) ? [{ scope: scope(p.weekly, "this week"), w: p.weekly }] : []),
     ...(p.modelLimits ?? []).map((l) => ({
-      scope: `this week's ${l.model} limit`,
+      scope: l.window.label ? l.window.label.toLowerCase() : `this week's ${l.model} limit`,
       w: l.window,
     })),
   ];
@@ -462,6 +467,8 @@ function PlanLimits({
         ["claude", agents?.claudeCode ?? true],
         ["codex", agents?.codex ?? true],
         ["cursor", agents?.cursor ?? true],
+        ["copilot", (agents?.copilot ?? true) && installed?.copilot !== false],
+        ["antigravity", (agents?.antigravity ?? true) && !!agents?.antigravityLimits],
       ] as const
     )
       .filter(([, on]) => on)
@@ -493,7 +500,7 @@ function PlanLimits({
             <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
               {detected
                 ? `Turn on ${detected} in Settings.`
-                : "Install Claude Code, Codex, or Cursor to start."}
+                : "Install Claude Code, Codex, Copilot, Antigravity or Grok Build to start."}
             </div>
           </div>
         </div>
@@ -615,24 +622,26 @@ function ProviderCard({ usage }: { usage: ProviderUsage }) {
       </div>
       <div className="grid grid-cols-2 gap-3.5">
         <Meter
-          label="This session"
+          label={usage.fiveHour.label ?? "This session"}
           usage={usage.fiveHour}
           accent={providerAccent(usage.provider)}
-          tooltip={`Rolling 5-hour window tied to your ${name} plan's session limit.`}
+          tooltip={windowTooltip(usage.fiveHour, name) ?? `Rolling 5-hour window tied to your ${name} plan's session limit.`}
         />
-        <Meter
-          label="This week"
-          usage={usage.weekly}
-          accent={secondary}
-          tooltip={`Rolling 7-day window tied to your ${name} plan's weekly limit. It won't match the Costs page's "Last 7 days", which counts calendar days across all tools.`}
-        />
+        {hasData(usage.weekly) && (
+          <Meter
+            label={usage.weekly.label ?? "This week"}
+            usage={usage.weekly}
+            accent={secondary}
+            tooltip={windowTooltip(usage.weekly, name) ?? `Rolling 7-day window tied to your ${name} plan's weekly limit. It won't match the Costs page's "Last 7 days", which counts calendar days across all tools.`}
+          />
+        )}
         {modelsOpen && modelLimits.map((l) => (
           <Meter
-            key={l.model}
-            label={`This week · ${l.model}`}
+            key={l.window.label ?? l.model}
+            label={l.window.label ?? `This week · ${l.model}`}
             usage={l.window}
             accent={secondary}
-            tooltip={`A separate weekly limit for ${l.model} models. It fills on its own and can run out before the all-models week${l.isActive ? ", and it's the limit holding your account right now" : ""}.`}
+            tooltip={windowTooltip(l.window, name) ?? `A separate weekly limit for ${l.model} models. It fills on its own and can run out before the all-models week${l.isActive ? ", and it's the limit holding your account right now" : ""}.`}
           />
         ))}
       </div>
@@ -694,7 +703,7 @@ function CursorCard({ usage }: { usage: ProviderUsage }) {
   const plan = w.resetsAt != null;
   const caption =
     pct == null
-      ? "Send a message in Cursor to see how full the chat is"
+      ? "Send a message in Grok Build to see how full the chat is"
       : plan
         ? `${pct.toFixed(0)}% of this billing period's plan used`
         : `Current chat is ${pct.toFixed(0)}% full`;
@@ -702,7 +711,7 @@ function CursorCard({ usage }: { usage: ProviderUsage }) {
     <div className={cn("flex items-center gap-2 px-3 py-2.5", cardSurface)}>
       <ProviderChip provider="cursor" />
       <div className="min-w-0 flex-1">
-        <div className="text-[13px] font-semibold">Cursor</div>
+        <div className="text-[13px] font-semibold">{providerLabel("cursor")}</div>
         <div className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">{caption}</div>
       </div>
       <div className="h-1.5 w-20 shrink-0 overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/[0.05]">
@@ -761,7 +770,7 @@ function CursorCardSkeleton() {
     <div className={cn("flex items-center gap-2 px-3 py-2.5", cardSurface)}>
       <ProviderChip provider="cursor" />
       <div className="min-w-0 flex-1">
-        <div className="text-[13px] font-semibold">Cursor</div>
+        <div className="text-[13px] font-semibold">{providerLabel("cursor")}</div>
         <div className="flex items-center text-[11px]">
           <Skeleton className="h-2.5 w-40" />
           <span className="invisible">&nbsp;</span>

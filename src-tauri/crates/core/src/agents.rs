@@ -49,9 +49,10 @@ impl Agent {
         match self {
             Agent::Claude => "Claude Code",
             Agent::Codex => "Codex",
-            Agent::Cursor => "Cursor",
+            // Cursor's desktop app has been Grok Build since 2026-11-30.
+            Agent::Cursor => "Grok Build",
             Agent::Copilot => "Copilot",
-            Agent::Grok => "Grok Build",
+            Agent::Grok => "Grok Build CLI",
             Agent::Antigravity => "Antigravity",
         }
     }

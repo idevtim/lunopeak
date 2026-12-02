@@ -215,7 +215,8 @@ export function SettingsView() {
         prevAgents.cursorWeb !== nextAgents.cursorWeb ||
         prevAgents.copilot !== nextAgents.copilot ||
         prevAgents.grok !== nextAgents.grok ||
-        prevAgents.antigravity !== nextAgents.antigravity;
+        prevAgents.antigravity !== nextAgents.antigravity ||
+        prevAgents.antigravityLimits !== nextAgents.antigravityLimits;
 
       if (agentsChanged) {
         // Toggling an agent fundamentally changes which data sources feed
@@ -706,6 +707,23 @@ function AgentsCategory({ s, update, platform }: { s: Settings; update: Update; 
         {shown("grok") && agent("grok", "Grok Build CLI", "grok", dir(".grok"))}
         {shown("copilot") && agent("copilot", "GitHub Copilot", "copilot", dir(".copilot"))}
         {shown("antigravity") && agent("antigravity", "Antigravity", "antigravity", dir(".gemini/antigravity"))}
+        {shown("antigravity") && (
+          <SettingRow
+            className="pl-12"
+            label="Read plan limits from the running Antigravity app"
+            hint="Asks the Antigravity app or IDE on this computer, while it's open. Nothing leaves your machine."
+            keywords="antigravity plan limits quota weekly gemini"
+            dimmed={!s.agents.antigravity}
+            control={
+              <Switch
+                checked={s.agents.antigravityLimits}
+                disabled={!s.agents.antigravity}
+                onChange={(v) => setAgent("antigravityLimits", v)}
+                ariaLabel="Read plan limits from the running Antigravity app"
+              />
+            }
+          />
+        )}
       </SettingsSection>
 
       <SettingsSection title="Project folders" caption="LunoPeak looks for git repos inside these folders.">

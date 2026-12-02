@@ -15,6 +15,8 @@ import { toast } from "@/stores/toastStore";
 import type { ProviderStatus, ProviderUsage, UsageNotice, UsageWindow } from "@/types/api";
 import {
   type Accent,
+  hasData,
+  windowTooltip,
   providerAccent,
   providerAccentSecondary,
   providerLabel,
@@ -69,7 +71,7 @@ export function PlanLimitsCard({ id, className }: { id?: string; className?: str
               ? "You're offline. Plan limits come back when you reconnect."
               : describeInstalledAgents(installed)
                 ? `Turn on ${describeInstalledAgents(installed)} in Settings to see plan limits here.`
-                : "Install Claude Code, Codex or Cursor to see plan limits here."}
+                : "Install Claude Code, Codex, Copilot, Antigravity or Grok Build to see plan limits here."}
         </p>
       ) : (
         providers.map((p, i) => (
@@ -112,24 +114,26 @@ function ProviderBlock({ usage, service }: { usage: ProviderUsage; service?: Pro
       </div>
       <div className="grid grid-cols-2 gap-4">
         <Meter
-          label="This session"
+          label={usage.fiveHour.label ?? "This session"}
           usage={usage.fiveHour}
           accent={providerAccent(usage.provider)}
-          tooltip={`Rolling 5-hour window tied to your ${name} plan's session limit.`}
+          tooltip={windowTooltip(usage.fiveHour, name) ?? `Rolling 5-hour window tied to your ${name} plan's session limit.`}
         />
-        <Meter
-          label="This week"
-          usage={usage.weekly}
-          accent={providerAccentSecondary(usage.provider)}
-          tooltip={`Rolling 7-day window tied to your ${name} plan's weekly limit. It won't match the Costs page's "Last 7 days", which counts calendar days across all tools.`}
-        />
+        {hasData(usage.weekly) && (
+          <Meter
+            label={usage.weekly.label ?? "This week"}
+            usage={usage.weekly}
+            accent={providerAccentSecondary(usage.provider)}
+            tooltip={windowTooltip(usage.weekly, name) ?? `Rolling 7-day window tied to your ${name} plan's weekly limit. It won't match the Costs page's "Last 7 days", which counts calendar days across all tools.`}
+          />
+        )}
         {(usage.modelLimits ?? []).map((l) => (
           <Meter
-            key={l.model}
-            label={`This week · ${l.model}`}
+            key={l.window.label ?? l.model}
+            label={l.window.label ?? `This week · ${l.model}`}
             usage={l.window}
             accent={providerAccentSecondary(usage.provider)}
-            tooltip={`A separate weekly limit for ${l.model} models. It fills on its own and can run out before the all-models week${l.isActive ? ", and it's the limit holding your account right now" : ""}.`}
+            tooltip={windowTooltip(l.window, name) ?? `A separate weekly limit for ${l.model} models. It fills on its own and can run out before the all-models week${l.isActive ? ", and it's the limit holding your account right now" : ""}.`}
           />
         ))}
       </div>
@@ -190,7 +194,7 @@ function CursorRow({ usage, service }: { usage: ProviderUsage; service?: Provide
   const plan = w.resetsAt != null;
   const caption =
     pct == null
-      ? "Send a message in Cursor to see how full the chat is"
+      ? "Send a message in Grok Build to see how full the chat is"
       : plan
         ? `${Math.round(pct)}% of this billing period's plan used`
         : `Current chat is ${Math.round(pct)}% full`;
@@ -198,7 +202,7 @@ function CursorRow({ usage, service }: { usage: ProviderUsage; service?: Provide
     <div className="flex flex-col gap-2">
       <div className="flex items-center gap-2">
         <ProviderChip provider="cursor" />
-        <span className="text-[13px] font-semibold text-zinc-900 dark:text-zinc-100">Cursor</span>
+        <span className="text-[13px] font-semibold text-zinc-900 dark:text-zinc-100">{providerLabel("cursor")}</span>
         <span className="min-w-0 flex-1 truncate text-xs text-zinc-500 dark:text-zinc-400">
           {[
             usage.plan ? `${capitalize(usage.plan)} plan` : null,

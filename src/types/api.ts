@@ -58,6 +58,11 @@ export interface AgentSources {
   /** Google Antigravity (`~/.gemini/antigravity*`). */
   antigravity: boolean;
   /**
+   * Opt-in: read Antigravity's plan limits from its running app or IDE (a
+   * local server reached with a token from its command line).
+   */
+  antigravityLimits: boolean;
+  /**
    * One-shot migration sentinel. The Rust loader flips it to true after
    * force-enabling all known agents on first encounter, so any legacy
    * settings.json with `codex: false` from older builds gets forward-fixed.
@@ -1021,9 +1026,14 @@ export interface UsageWindow {
    * the account is verified). Usage still accrues; there's no % to fill.
    */
   unlimited?: boolean;
+  /**
+   * What to call this window when it isn't the slot's usual 5-hour / weekly
+   * one: Copilot's "This month", an Antigravity quota group.
+   */
+  label?: string | null;
 }
 
-export type UsageProvider = "claude" | "codex" | "cursor";
+export type UsageProvider = "claude" | "codex" | "cursor" | "copilot" | "antigravity";
 
 export type UsageNoticeKind =
   | "rateLimited"

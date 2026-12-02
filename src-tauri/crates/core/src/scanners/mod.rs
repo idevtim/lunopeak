@@ -1,9 +1,11 @@
 pub mod antigravity;
+pub mod antigravity_quota;
 pub mod audit;
 pub mod codex;
 pub mod codex_web;
 pub mod config;
 pub mod copilot;
+pub mod copilot_web;
 pub mod cursor_web;
 pub mod git;
 pub mod git_log;

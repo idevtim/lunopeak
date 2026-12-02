@@ -112,6 +112,11 @@ pub struct AgentSources {
     /// Google Antigravity (`~/.gemini/antigravity*`).
     #[serde(default = "default_true")]
     pub antigravity: bool,
+    /// Opt-in: read Antigravity's plan limits from its running app or IDE,
+    /// whose local server is reached with a token taken from that process's
+    /// command line. Local only, but a step past reading files.
+    #[serde(default)]
+    pub antigravity_limits: bool,
     /// First-run sentinel. False on fresh installs and on settings files
     /// written by builds that predate a given agent. The loader flips it to
     /// true after force-enabling all known agents — this forward-fixes users
@@ -135,6 +140,7 @@ impl Default for AgentSources {
             copilot: true,
             grok: true,
             antigravity: true,
+            antigravity_limits: false,
             initialized: false,
         }
     }
@@ -1515,6 +1521,10 @@ pub struct UsageWindow {
     /// fill, so the UI says "No limit" rather than "—".
     #[serde(default)]
     pub unlimited: bool,
+    /// What the UI calls this window when it isn't the slot's usual 5-hour /
+    /// weekly one: Copilot's "This month", an Antigravity quota group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 /// A weekly cap scoped to one model family (today: Fable), reported by

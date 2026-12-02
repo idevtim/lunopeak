@@ -1,6 +1,8 @@
 import { agentInfo, type Accent } from "@/lib/agents";
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
+import { formatUsd } from "@/lib/format";
+import type { UsageWindow } from "@/types/api";
 
 /**
  * Wraps a section in a div that plays the `lp-tray-item-rise` keyframe with
@@ -78,4 +80,19 @@ export function providerAccentSecondary(p: string): Accent {
 
 export function providerLabel(p: string): string {
   return agentInfo(p).short;
+}
+
+/** A window worth a meter: it has a percent, tokens, a cap-free plan or its own name. */
+export function hasData(w: UsageWindow): boolean {
+  return w.usedPercent != null || w.tokens > 0 || !!w.unlimited || !!w.label;
+}
+
+/** Tooltip for a window that names itself (Copilot's month, an Antigravity
+ *  quota group); `undefined` for the usual 5-hour / weekly slots. */
+export function windowTooltip(w: UsageWindow, name: string): string | undefined {
+  if (!w.label) return undefined;
+  if (w.windowSeconds >= 28 * 24 * 60 * 60) {
+    return `Your ${name} plan's monthly allowance${w.costUsd > 0 ? ` — ${formatUsd(w.costUsd, true)} of credits used so far` : ""}.`;
+  }
+  return `${w.label}: one of your ${name} plan's limits.`;
 }

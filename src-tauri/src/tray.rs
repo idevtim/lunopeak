@@ -897,11 +897,9 @@ fn filter_enabled<'a>(
     limits
         .providers
         .iter()
-        .filter(|p| match p.provider.as_str() {
-            "claude" => settings.agents.claude_code,
-            "codex" => settings.agents.codex,
-            "cursor" => settings.agents.cursor,
-            _ => true,
+        .filter(|p| {
+            let src = lunopeak_core::feeds::Sources::from(&settings.agents);
+            lunopeak_core::agents::Agent::from_id(&p.provider).is_none_or(|a| src.on(a))
         })
         .collect()
 }
@@ -933,8 +931,8 @@ fn headline_windows(
     p: &crate::models::ProviderUsage,
     window: TrayHeadlineWindow,
 ) -> (Labeled<'_>, Labeled<'_>) {
-    let five_hour = (&p.five_hour, "5h");
-    let weekly = (&p.weekly, "Wk");
+    let five_hour = (&p.five_hour, short_label(&p.five_hour, "5h"));
+    let weekly = (&p.weekly, short_label(&p.weekly, "Wk"));
     match window {
         TrayHeadlineWindow::FiveHour => (five_hour, weekly),
         TrayHeadlineWindow::Weekly => (weekly, five_hour),
@@ -981,13 +979,24 @@ fn headline_for(
     None
 }
 
-fn provider_label(p: &str) -> String {
-    match p {
-        "claude" => "Claude Code".to_string(),
-        "codex" => "Codex".to_string(),
-        "cursor" => "Cursor".to_string(),
-        other => other.to_string(),
+/// The slot's usual short name, unless the window is really another length
+/// (Copilot puts its monthly allowance in the first slot).
+fn short_label(w: &UsageWindow, usual: &'static str) -> &'static str {
+    if w.label.is_none() {
+        return usual;
     }
+    match w.window_seconds {
+        s if s <= 5 * 60 * 60 => "5h",
+        s if s <= 24 * 60 * 60 => "Day",
+        s if s <= 7 * 24 * 60 * 60 => "Wk",
+        _ => "Mo",
+    }
+}
+
+fn provider_label(p: &str) -> String {
+    lunopeak_core::agents::Agent::from_id(p)
+        .map(|a| a.label().to_string())
+        .unwrap_or_else(|| p.to_string())
 }
 
 fn compact_count(n: u64) -> String {
@@ -1033,6 +1042,7 @@ mod tests {
             resets_at: None,
             window_seconds: 0,
             unlimited: false,
+            label: None,
         }
     }
 

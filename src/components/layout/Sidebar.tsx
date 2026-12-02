@@ -246,9 +246,12 @@ interface UsageRow {
   resetsAt: number | null;
 }
 
-/** The higher of a provider's session and weekly percent, with that window's reset. */
+/** The fullest of a provider's windows (session, weekly, and any per-model or
+ *  per-group ones), with that window's reset. */
 function usageRow(p: ProviderUsage): UsageRow | null {
-  const windows = [p.fiveHour, p.weekly].filter((w) => w.usedPercent != null);
+  const windows = [p.fiveHour, p.weekly, ...(p.modelLimits ?? []).map((l) => l.window)].filter(
+    (w) => w.usedPercent != null,
+  );
   if (windows.length === 0) return null;
   const top = windows.reduce((a, b) => ((b.usedPercent ?? 0) > (a.usedPercent ?? 0) ? b : a));
   return { provider: p.provider, pct: Math.round(top.usedPercent ?? 0), resetsAt: top.resetsAt };
@@ -258,6 +261,8 @@ const trackedKey: Record<UsageProvider, keyof Settings["agents"]> = {
   claude: "claudeCode",
   codex: "codex",
   cursor: "cursor",
+  copilot: "copilot",
+  antigravity: "antigravity",
 };
 
 /**

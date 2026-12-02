@@ -60,8 +60,9 @@ export const AGENTS: Record<LiveAgent, AgentInfo> = {
   },
   cursor: {
     id: "cursor",
-    label: "Cursor",
-    short: "Cursor",
+    // Cursor's desktop app, renamed on 2026-11-30.
+    label: "Grok Build",
+    short: "Grok Build",
     icon: "cursor",
     accent: {
       text: "text-sky-600 dark:text-sky-400",
@@ -92,8 +93,8 @@ export const AGENTS: Record<LiveAgent, AgentInfo> = {
   },
   grok: {
     id: "grok",
-    label: "Grok Build",
-    short: "Grok",
+    label: "Grok Build CLI",
+    short: "Grok CLI",
     icon: "grok",
     accent: {
       text: "text-zinc-700 dark:text-zinc-200",

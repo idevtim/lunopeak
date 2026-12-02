@@ -54,7 +54,7 @@ pub fn collect(agents: &AgentSources, force: bool) -> UsageLimits {
     // They run side by side: each can be a network round-trip (and Claude's
     // also a local JSONL scan), so a cold start would otherwise pay all three
     // in series before the first card paints.
-    let (claude, codex, cursor) = std::thread::scope(|scope| {
+    let (claude, codex, cursor, copilot, antigravity) = std::thread::scope(|scope| {
         let claude = scope.spawn(|| agents.claude_code.then(|| claude_usage(force)).flatten());
         let codex = scope.spawn(|| codex_usage(agents.codex));
         // `cursor_web` is gated separately from `cursor` because the cookie read
@@ -63,13 +63,23 @@ pub fn collect(agents: &AgentSources, force: bool) -> UsageLimits {
         // requires `cursor` itself: the Settings switch greys out when Cursor is
         // off but keeps its stored value, so honor both here.
         let cursor = scope.spawn(|| cursor_usage(agents.cursor && agents.cursor_web));
+        // Through the user's own `gh` login, like the PR views.
+        let copilot = scope.spawn(|| agents.copilot.then(|| super::copilot_web::usage(force)).flatten());
+        // Opt-in: reads a token off the running Antigravity app's command line.
+        let antigravity = scope.spawn(|| {
+            (agents.antigravity && agents.antigravity_limits)
+                .then(|| super::antigravity_quota::usage(force))
+                .flatten()
+        });
         (
             claude.join().ok().flatten(),
             codex.join().ok().flatten(),
             cursor.join().ok().flatten(),
+            copilot.join().ok().flatten(),
+            antigravity.join().ok().flatten(),
         )
     });
-    let providers = [claude, codex, cursor].into_iter().flatten().collect();
+    let providers = [claude, codex, cursor, copilot, antigravity].into_iter().flatten().collect();
     UsageLimits { providers }
 }
 
@@ -90,6 +100,7 @@ fn demo_usage_limits() -> UsageLimits {
                     resets_at: Some(now + 2 * 60 * 60 + 18 * 60),
                     window_seconds: five_h,
                     unlimited: false,
+                    label: None,
                 },
                 weekly: UsageWindow {
                     used_percent: Some(28.0),
@@ -99,6 +110,7 @@ fn demo_usage_limits() -> UsageLimits {
                     resets_at: Some(now + 4 * 24 * 60 * 60),
                     window_seconds: week,
                     unlimited: false,
+                    label: None,
                 },
                 notice: None,
                 model_limits: vec![ModelLimit {
@@ -111,6 +123,7 @@ fn demo_usage_limits() -> UsageLimits {
                         resets_at: Some(now + 4 * 24 * 60 * 60),
                         window_seconds: week,
                         unlimited: false,
+                        label: None,
                     },
                     is_active: false,
                 }],
@@ -126,6 +139,7 @@ fn demo_usage_limits() -> UsageLimits {
                     resets_at: Some(now + 3 * 60 * 60 + 4 * 60),
                     window_seconds: five_h,
                     unlimited: false,
+                    label: None,
                 },
                 weekly: UsageWindow {
                     used_percent: Some(22.0),
@@ -135,6 +149,7 @@ fn demo_usage_limits() -> UsageLimits {
                     resets_at: Some(now + 5 * 24 * 60 * 60),
                     window_seconds: week,
                     unlimited: false,
+                    label: None,
                 },
                 notice: None,
                 model_limits: Vec::new(),
@@ -289,6 +304,7 @@ fn claude_usage(force: bool) -> Option<ProviderUsage> {
         }),
         window_seconds: (FIVE_HOURS_MS / 1000) as u32,
         unlimited: unlimited_5h,
+        label: None,
     };
     let weekly = UsageWindow {
         used_percent: pct_7d,
@@ -298,6 +314,7 @@ fn claude_usage(force: bool) -> Option<ProviderUsage> {
         resets_at: reset_7d.or_else(|| acc_7d.oldest_ts.map(|ts| (ts + SEVEN_DAYS_MS) / 1000)),
         window_seconds: (SEVEN_DAYS_MS / 1000) as u32,
         unlimited: false,
+        label: None,
     };
 
     let model_limits = fetch
@@ -352,6 +369,7 @@ fn scoped_model_limit(l: &RemoteScopedLimit, by_model: &HashMap<String, WindowAc
                 .or_else(|| oldest.map(|ts| (ts + SEVEN_DAYS_MS) / 1000)),
             window_seconds: (SEVEN_DAYS_MS / 1000) as u32,
             unlimited: false,
+            label: None,
         },
         is_active: l.is_active,
     }
@@ -1552,6 +1570,7 @@ fn codex_provider(
             resets_at: fresh.and_then(|w| w.resets_at),
             window_seconds,
             unlimited: false,
+            label: None,
         }
     };
     ProviderUsage {
@@ -1932,6 +1951,7 @@ pub fn cursor_usage(web_enabled: bool) -> Option<ProviderUsage> {
                 resets_at: snap.billing_cycle_end_unix,
                 window_seconds: cursor_web::window_seconds_for(snap.billing_cycle_end_unix),
                 unlimited: false,
+                label: None,
             };
             // On-demand spend % only makes sense when a cap is set. With no
             // cap we still report the dollar amount via `cost_usd` so the UI
@@ -1951,6 +1971,7 @@ pub fn cursor_usage(web_enabled: bool) -> Option<ProviderUsage> {
                 resets_at: snap.billing_cycle_end_unix,
                 window_seconds: cursor_web::window_seconds_for(snap.billing_cycle_end_unix),
                 unlimited: false,
+                label: None,
             };
             let plan_label = snap.membership_type.or(plan);
             (plan_window, on_demand_window, plan_label)
@@ -1968,6 +1989,7 @@ pub fn cursor_usage(web_enabled: bool) -> Option<ProviderUsage> {
                 // purely informational.
                 window_seconds: 24 * 60 * 60,
                 unlimited: false,
+                label: None,
             };
             // No weekly equivalent; leave it as a no-data window so the
             // frontend can render Cursor as a single-bar provider.
@@ -1979,6 +2001,7 @@ pub fn cursor_usage(web_enabled: bool) -> Option<ProviderUsage> {
                 resets_at: None,
                 window_seconds: 7 * 24 * 60 * 60,
                 unlimited: false,
+                label: None,
             };
             // Borrow the membership label from the web snapshot when we have
             // one — it's more authoritative than the cached SQLite value.
@@ -2110,6 +2133,7 @@ mod tests {
             copilot: false,
             grok: false,
             antigravity: false,
+            antigravity_limits: false,
             initialized: true,
         };
         let limits = collect(&agents, false);

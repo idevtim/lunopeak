@@ -2251,21 +2251,16 @@ pub async fn get_usage_limits(
     force: Option<bool>,
 ) -> Result<UsageLimits, String> {
     let s = settings_cache.load(&app).unwrap_or_default();
-    let claude_on = s.agents.claude_code;
-    let codex_on = s.agents.codex;
-    let cursor_on = s.agents.cursor;
+    let src = Sources::from(&s.agents);
     let agents = s.agents.clone();
     let force = force.unwrap_or(false);
     blocking(move || {
         let mut limits = scanners::usage::collect(&agents, force);
         // Honor the data-source toggles: if a provider is disabled in
         // settings, drop its entry rather than showing stale state.
-        limits.providers.retain(|p| match p.provider.as_str() {
-            "claude" => claude_on,
-            "codex" => codex_on,
-            "cursor" => cursor_on,
-            _ => true,
-        });
+        limits
+            .providers
+            .retain(|p| lunopeak_core::agents::Agent::from_id(&p.provider).is_none_or(|a| src.on(a)));
         Ok(limits)
     })
     .await

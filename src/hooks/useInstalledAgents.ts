@@ -26,8 +26,8 @@ export function describeInstalledAgents(agents: InstalledAgents | undefined): st
   const names: string[] = [];
   if (agents.claudeCode) names.push("Claude Code");
   if (agents.codex) names.push("Codex");
-  if (agents.cursor) names.push("Cursor");
-  if (agents.grok) names.push("Grok Build");
+  if (agents.cursor) names.push("Grok Build");
+  if (agents.grok) names.push("Grok Build CLI");
   if (agents.copilot) names.push("Copilot");
   if (agents.antigravity) names.push("Antigravity");
   if (names.length === 0) return "";
