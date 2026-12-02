@@ -60,19 +60,20 @@ export const AGENTS: Record<LiveAgent, AgentInfo> = {
   },
   cursor: {
     id: "cursor",
-    // Cursor's desktop app, renamed on 2026-11-30.
+    // Cursor's desktop app, renamed on 2026-11-30. xAI's black and white:
+    // solid black (white in dark mode), a step stronger than the CLI's grey.
     label: "Grok Build",
     short: "Grok Build",
     icon: "cursor",
     accent: {
-      text: "text-sky-600 dark:text-sky-400",
-      chip: "bg-sky-500/15 dark:bg-sky-500/20",
-      bar: "bg-gradient-to-r from-sky-500 to-blue-500",
+      text: "text-zinc-950 dark:text-white",
+      chip: "bg-zinc-900/10 dark:bg-white/15",
+      bar: "bg-gradient-to-r from-zinc-800 to-black dark:from-zinc-200 dark:to-white",
     },
     accentSecondary: {
-      text: "text-blue-500/80",
-      chip: "bg-blue-500/10",
-      bar: "bg-gradient-to-r from-blue-400/80 to-blue-600/80",
+      text: "text-zinc-700/80 dark:text-zinc-300/80",
+      chip: "bg-zinc-900/5 dark:bg-white/10",
+      bar: "bg-gradient-to-r from-zinc-600/80 to-zinc-800/80 dark:from-zinc-300/70 dark:to-zinc-100/70",
     },
   },
   copilot: {
@@ -94,18 +95,19 @@ export const AGENTS: Record<LiveAgent, AgentInfo> = {
   },
   grok: {
     id: "grok",
+    // The same black and white family as Grok Build, in mid grey.
     label: "Grok Build CLI",
     short: "Grok CLI",
     icon: "grok",
     accent: {
-      text: "text-zinc-700 dark:text-zinc-200",
+      text: "text-zinc-500 dark:text-zinc-400",
       chip: "bg-zinc-500/15 dark:bg-zinc-400/20",
-      bar: "bg-gradient-to-r from-zinc-500 to-zinc-700 dark:from-zinc-300 dark:to-zinc-500",
+      bar: "bg-gradient-to-r from-zinc-400 to-zinc-500 dark:from-zinc-500 dark:to-zinc-400",
     },
     accentSecondary: {
-      text: "text-zinc-500/80",
-      chip: "bg-zinc-500/10",
-      bar: "bg-gradient-to-r from-zinc-400/80 to-zinc-600/80",
+      text: "text-zinc-400/80",
+      chip: "bg-zinc-400/10",
+      bar: "bg-gradient-to-r from-zinc-300/80 to-zinc-400/80 dark:from-zinc-600/80 dark:to-zinc-500/80",
     },
   },
   antigravity: {
