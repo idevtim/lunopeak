@@ -10,6 +10,7 @@ import { useWindowDrag } from "@/hooks/useWindowDrag";
 import { useUpdateSettings } from "@/hooks/useUpdateSettings";
 import { usePaletteStore } from "@/stores/paletteStore";
 import { ProviderIcon } from "@/components/ui/ProviderIcon";
+import { AGENT_IDS } from "@/lib/agents";
 import { providerAccent, providerLabel } from "@/views/tray-panel/shared";
 import type { ProviderUsage, Settings, UsageProvider } from "@/types/api";
 
@@ -266,7 +267,8 @@ const trackedKey: Record<UsageProvider, keyof Settings["agents"]> = {
 };
 
 /**
- * One row per tracked agent, closest to its limit first. Folds away (grid
+ * One row per tracked agent, in the registry's order (Claude, Codex,
+ * Grok Build, Copilot, Antigravity) so rows don't jump around. Folds away (grid
  * rows 1fr → 0fr) on Home, when set to Off, or — in "close" mode — while
  * nothing is at 70%+.
  */
@@ -285,12 +287,12 @@ function PlanUsageCard({
     .filter((p) => settings?.agents[trackedKey[p.provider]] ?? true)
     .map(usageRow)
     .filter((r): r is UsageRow => r !== null)
-    .sort((a, b) => b.pct - a.pct);
+    .sort((a, b) => AGENT_IDS.indexOf(a.provider) - AGENT_IDS.indexOf(b.provider));
   const anyClose = rows.some((r) => r.pct >= CLOSE_PCT);
   const show =
     visible && rows.length > 0 && mode !== "off" && (mode === "always" || anyClose);
 
-  const top = rows[0];
+  const top = rows.reduce<UsageRow | undefined>((max, r) => (!max || r.pct > max.pct ? r : max), undefined);
   const caption =
     top && top.pct >= CLOSE_PCT && top.resetsAt
       ? `${providerLabel(top.provider)} resets in ${formatTimeUntil(top.resetsAt)}`
