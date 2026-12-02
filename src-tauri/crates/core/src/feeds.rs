@@ -36,7 +36,10 @@ impl Sources {
 
     /// These sources, leaving out sessions inside `dirs`.
     pub fn excluding(mut self, dirs: &[String]) -> Self {
-        self.exclude = (!dirs.is_empty()).then(|| dirs.iter().map(std::path::PathBuf::from).collect());
+        // A blank entry would match every path, so it's ignored.
+        let dirs: Vec<std::path::PathBuf> =
+            dirs.iter().filter(|d| !d.trim().is_empty()).map(std::path::PathBuf::from).collect();
+        self.exclude = (!dirs.is_empty()).then(|| dirs.into());
         self
     }
 
@@ -283,6 +286,8 @@ mod tests {
         assert!(!src.excludes(None));
         assert!(!Sources::ALL.excludes(Some("/me/Sites/old")));
         assert_eq!(Sources::ALL.excluding(&[]).exclude, None);
+        // A blank entry would match everything; it's dropped.
+        assert_eq!(Sources::ALL.excluding(&["".into(), " ".into()]).exclude, None);
         // Settings carry them through.
         let mut settings = crate::models::Settings::default();
         settings.exclude_dirs = vec!["/me/Sites/old".into()];

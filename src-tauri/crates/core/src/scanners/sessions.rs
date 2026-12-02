@@ -62,7 +62,7 @@ type Stamp = (SystemTime, usize);
 /// Bumped with the app version, so any release that changes what
 /// `parse_session_file` extracts re-parses once instead of serving stale
 /// sessions. Bump the suffix for parser changes made between releases.
-const DISK_CACHE_VERSION: &str = concat!(env!("LUNOPEAK_VERSION"), "/4");
+const DISK_CACHE_VERSION: &str = concat!(env!("LUNOPEAK_VERSION"), "/5");
 
 /// On-disk row: `Session::cost_by_day`, `cost_by_branch` and `cost_by_slot`
 /// are `#[serde(skip)]` (kept off IPC), so they travel alongside the session

@@ -25,7 +25,8 @@ const SKIP_DIRS: &[&str] = &[
 /// Scan the given roots for git repositories. Returns a flat list.
 /// Every git repo under `roots`, skipping anything inside `exclude`.
 pub fn scan_roots(roots: &[String], exclude: &[String]) -> Result<Vec<Repo>> {
-    let excluded: Vec<PathBuf> = exclude.iter().map(PathBuf::from).collect();
+    // A blank entry would match every path, so it's ignored.
+    let excluded: Vec<PathBuf> = exclude.iter().filter(|d| !d.trim().is_empty()).map(PathBuf::from).collect();
     // Component-wise, so excluding `Sites/old` leaves `Sites/older` alone.
     let is_excluded = |p: &Path| excluded.iter().any(|x| p.starts_with(x));
     let mut repo_paths = Vec::new();
@@ -537,6 +538,8 @@ mod tests {
         // A folder of repos, and a repo itself; `older` isn't inside `old`.
         let ex = [format!("{r}/old"), format!("{r}/client/site/")];
         assert_eq!(names(&ex), ["app", "older"]);
+        // A blank entry excludes nothing.
+        assert_eq!(names(&["".into()]).len(), 4);
         // Excluding the whole root finds nothing.
         assert!(names(&[r.clone()]).is_empty());
     }
