@@ -108,7 +108,6 @@ function ProviderRow({ usage, service }: { usage: ProviderUsage; service?: Provi
   }
   const name = providerLabel(usage.provider);
   const { pct, caption } = headline(usage);
-  const detail = [usage.plan ? `${capitalize(usage.plan)} plan` : null, caption].filter(Boolean).join(" · ");
   return (
     <button
       type="button"
@@ -118,10 +117,18 @@ function ProviderRow({ usage, service }: { usage: ProviderUsage; service?: Provi
       className="-mx-2 flex items-center gap-2 rounded-lg px-2 py-1 text-left transition-colors hover:bg-black/[0.03] dark:hover:bg-white/[0.04]"
     >
       <ProviderChip provider={usage.provider} />
-      <span className="shrink-0 text-[13px] font-semibold text-zinc-900 dark:text-zinc-100">{name}</span>
-      <span title={detail} className="line-clamp-2 min-w-0 flex-1 text-xs leading-snug text-zinc-500 dark:text-zinc-400">
-        {detail}
-        <ServiceNote service={service} />
+      {/* Name and plan, then the caption under them, as in the menu bar. */}
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex min-w-0 items-baseline gap-1.5">
+          <span className="shrink-0 text-[13px] font-semibold text-zinc-900 dark:text-zinc-100">{name}</span>
+          <span className="truncate text-xs text-zinc-500 dark:text-zinc-400">
+            {usage.plan ? `${capitalize(usage.plan)} plan` : null}
+            <ServiceNote service={service} />
+          </span>
+        </span>
+        <span title={caption} className="line-clamp-2 text-xs leading-snug text-zinc-500 dark:text-zinc-400">
+          {caption}
+        </span>
       </span>
       <span className="h-1.5 w-[90px] shrink-0 overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/[0.06]">
         {pct != null && (

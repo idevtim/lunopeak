@@ -397,7 +397,9 @@ export function headline(usage: ProviderUsage): { pct: number | null; caption: s
     : null;
   if (top) {
     const pct = clamp(top.w.usedPercent ?? 0, 0, 100);
-    const caption = [resetLabel(top.w.resetsAt), top.scope].filter(Boolean).join(" · ");
+    // "your plan" adds nothing after the reset; other scopes say which window.
+    const scope = top.scope === "your plan" ? null : top.scope;
+    const caption = [resetLabel(top.w.resetsAt), scope].filter(Boolean).join(" · ");
     return { pct, caption: usage.notice?.message ?? capitalize(caption) };
   }
   // Grok Build on an older build: the busiest chat's context fill, which
