@@ -64,7 +64,7 @@ OPTIONS:
     -V, --version             Print the version
 
 Which agents are read follows the LunoPeak app's settings on this machine
-when it's installed; otherwise Claude Code, Codex and Cursor are all read.";
+when it's installed; otherwise every agent LunoPeak knows is read.";
 
 /// Folder under the state dir holding what `--listen` serves.
 const OUTBOX: &str = "outbox";

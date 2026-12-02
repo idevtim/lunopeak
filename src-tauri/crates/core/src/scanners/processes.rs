@@ -265,8 +265,13 @@ fn match_target(proc_: &sysinfo::Process) -> Option<String> {
         None
     };
     let matched = matched.or_else(|| {
-        for arg in proc_.cmd() {
+        for (i, arg) in proc_.cmd().iter().enumerate() {
             let s = arg.to_string_lossy();
+            // Past argv[0], only a path counts (`node /…/bin/codex`): a bare
+            // word is just an argument, as in `grep claude` or `which codex`.
+            if i > 0 && !s.contains(['/', '\\']) {
+                continue;
+            }
             if let Some(file) = Path::new(s.as_ref()).file_name() {
                 if let Some(t) = target_match(&normalize(&file.to_string_lossy())) {
                     return Some(t.to_string());

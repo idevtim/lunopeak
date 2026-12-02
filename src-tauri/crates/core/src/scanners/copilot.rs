@@ -247,7 +247,7 @@ pub fn parse_session(log: &Path) -> Option<Session> {
                     _ => {}
                 }
             }
-            "tool.execution_complete" if data.get("success").and_then(Value::as_bool) == Some(false) => {
+            "tool.execution_complete" if failed(data) => {
                 tool_errors += 1;
                 if let Some(name) = str_at(data, "toolCallId").and_then(|c| tool_names.get(&c).cloned()) {
                     *tool_errors_by_name.entry(name).or_insert(0) += 1;
@@ -472,7 +472,7 @@ pub fn read_events(log: &Path) -> Vec<crate::models::SessionEvent> {
                     .map(|r| clip(&r, 2000));
                 let ev = SessionEvent {
                     tool_result: result,
-                    is_error: data.get("success").and_then(Value::as_bool) == Some(false),
+                    is_error: failed(data),
                     ..event("tool_result")
                 };
                 match str_at(data, "toolCallId").filter(|id| open.contains(id)) {
@@ -503,6 +503,14 @@ fn add_tokens(usage: &mut TokenUsage, u: &Value) {
 
 fn nano_to_usd(nano: u64) -> f64 {
     nano as f64 / NANO_PER_CREDIT * USD_PER_CREDIT
+}
+
+/// A tool call that failed: Copilot says `success: false` when the tool
+/// couldn't run, but a shell command that exits non-zero still has
+/// `success: true`, with the code in `shellExecution.exitCode`.
+fn failed(data: &Value) -> bool {
+    data.get("success").and_then(Value::as_bool) == Some(false)
+        || data.pointer("/shellExecution/exitCode").and_then(Value::as_i64).is_some_and(|c| c != 0)
 }
 
 fn str_at(v: &Value, key: &str) -> Option<String> {
@@ -609,8 +617,9 @@ mod tests {
     /// `cargo test -p lunopeak-core copilot_live -- --ignored --nocapture`
     #[test]
     fn parallel_results_follow_their_calls() {
-        // Shaped like a real CLI run (2026-12-02): bash started before grep,
-        // grep finished first, and one call never finished.
+        // Shaped like real CLI runs (2026-12-02): bash started before grep,
+        // grep finished first, one call never finished, and the command
+        // exited 1, which Copilot logs as `success: true` plus the exit code.
         let dir = tempfile::tempdir().unwrap();
         let log = dir.path().join("events.jsonl");
         std::fs::write(&log, concat!(
@@ -620,7 +629,7 @@ mod tests {
             r#"{"type":"tool.execution_start","data":{"toolCallId":"d","toolName":"view","arguments":{"path":"/r/x"}},"timestamp":"2026-12-02T13:50:00Z"}"#, "\n",
             r#"{"type":"tool.execution_complete","data":{"toolCallId":"a","success":true,"result":{"content":"pkg"}},"timestamp":"2026-12-02T13:50:01Z"}"#, "\n",
             r#"{"type":"tool.execution_complete","data":{"toolCallId":"c","success":true,"result":{"content":"test.js:1"}},"timestamp":"2026-12-02T13:50:01Z"}"#, "\n",
-            r#"{"type":"tool.execution_complete","data":{"toolCallId":"b","success":false,"result":{"content":"fail"}},"timestamp":"2026-12-02T13:50:02Z"}"#, "\n",
+            r#"{"type":"tool.execution_complete","data":{"toolCallId":"b","success":true,"shellExecution":{"exitCode":1},"result":{"content":"fail"}},"timestamp":"2026-12-02T13:50:02Z"}"#, "\n",
             r#"{"type":"assistant.message","data":{"content":"Done."},"timestamp":"2026-12-02T13:50:03Z"}"#, "\n",
         )).unwrap();
         let ev = read_events(&log);

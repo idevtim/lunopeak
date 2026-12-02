@@ -191,6 +191,8 @@ pub fn parse_session(id: &str, dir: &Path, transcript: Option<&Path>) -> Option<
     let mut messages = 0u32;
     let mut first_prompt = None;
     let mut tool_uses: BTreeMap<String, u32> = BTreeMap::new();
+    let mut files_edited: BTreeMap<String, u32> = BTreeMap::new();
+    let mut bash_commands: BTreeMap<String, u32> = BTreeMap::new();
     if let Some(file) = transcript.and_then(|t| std::fs::File::open(t).ok()) {
         for line in BufReader::new(file).lines().map_while(std::result::Result::ok) {
             let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
@@ -214,6 +216,26 @@ pub fn parse_session(id: &str, dir: &Path, transcript: Option<&Path>) -> Option<
                         if block.get("type").and_then(Value::as_str) == Some("tool_use") {
                             if let Some(name) = block.get("name").and_then(Value::as_str) {
                                 let tool = super::tool_names::canonical(name);
+                                // `Shell {command}`, `StrReplace` / `Write {path}`.
+                                let args = block.get("input").or_else(|| block.get("arguments"));
+                                let arg = |keys: &[&str]| {
+                                    keys.iter().find_map(|k| args?.get(*k)?.as_str().map(str::to_string))
+                                };
+                                match tool.as_str() {
+                                    "Edit" | "Write" => {
+                                        if let Some(p) = arg(&["path", "file_path"]) {
+                                            *files_edited.entry(p).or_insert(0) += 1;
+                                        }
+                                    }
+                                    "Bash" => {
+                                        if let Some(first) = arg(&["command"])
+                                            .and_then(|c| c.split_whitespace().next().map(str::to_string))
+                                        {
+                                            *bash_commands.entry(first).or_insert(0) += 1;
+                                        }
+                                    }
+                                    _ => {}
+                                }
                                 *tool_uses.entry(tool).or_insert(0) += 1;
                             }
                         }
@@ -272,8 +294,8 @@ pub fn parse_session(id: &str, dir: &Path, transcript: Option<&Path>) -> Option<
         tool_errors: 0,
         tool_errors_by_name: Default::default(),
         tool_sequences: Default::default(),
-        files_edited: Default::default(),
-        bash_commands: Default::default(),
+        files_edited,
+        bash_commands,
     })
 }
 
@@ -393,6 +415,29 @@ mod tests {
         assert_eq!(s.message_count, 2);
         assert_eq!(s.first_prompt.as_deref(), Some("Hello!"));
         assert_eq!(s.start_ts, 1796163727954);
+    }
+
+    #[test]
+    fn counts_commands_and_edited_files() {
+        // Tool calls as a real agent-host 2.0.6 session wrote them.
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("9aeffe68");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("usage.json"), USAGE).unwrap();
+        std::fs::write(dir.join("meta.json"), META).unwrap();
+        let t = root.path().join("t.jsonl");
+        std::fs::write(&t, concat!(
+            r#"{"role":"assistant","message":{"content":[{"type":"tool_use","name":"Shell","input":{"command":"git status","description":"x"}},"#,
+            r#"{"type":"tool_use","name":"Shell","input":{"command":"npm test"}},"#,
+            r#"{"type":"tool_use","name":"StrReplace","input":{"path":"/w/test.js","old_string":"a","new_string":"b"}},"#,
+            r#"{"type":"tool_use","name":"Read","input":{"path":"/w/README.md"}}]}}"#, "\n",
+        )).unwrap();
+        let s = parse_session("9aeffe68", &dir, Some(&t)).unwrap();
+        assert_eq!(s.bash_commands.get("git"), Some(&1));
+        assert_eq!(s.bash_commands.get("npm"), Some(&1));
+        assert_eq!(s.files_edited.get("/w/test.js"), Some(&1));
+        assert_eq!(s.files_edited.len(), 1);
+        assert_eq!(s.tool_uses.get("Bash"), Some(&2));
     }
 
     #[test]
