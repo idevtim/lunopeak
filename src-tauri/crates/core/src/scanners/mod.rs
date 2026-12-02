@@ -15,6 +15,7 @@ pub mod health;
 pub mod insights;
 pub mod install;
 pub mod live;
+pub mod live_agents;
 pub mod live_codex;
 pub mod live_cursor;
 pub mod ports;

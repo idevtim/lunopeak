@@ -74,7 +74,7 @@ pub fn live_activity(src: Sources, limit: usize) -> LiveActivity {
             Agent::Claude => scanners::live::collect(limit),
             Agent::Codex => scanners::live_codex::collect(limit),
             Agent::Cursor => scanners::live_cursor::collect(limit),
-            Agent::Copilot | Agent::Grok | Agent::Antigravity => continue,
+            Agent::Copilot | Agent::Grok | Agent::Antigravity => scanners::live_agents::collect(agent, limit),
         };
         feed.append(&mut a.feed);
         sessions.append(&mut a.sessions);
@@ -101,7 +101,9 @@ pub fn live_contexts(src: Sources) -> Vec<LiveContext> {
             Agent::Claude => {}
             Agent::Codex => out.extend(scanners::live_codex::contexts(procs)),
             Agent::Cursor => out.extend(scanners::live_cursor::contexts(procs)),
-            Agent::Copilot | Agent::Grok | Agent::Antigravity => {}
+            Agent::Copilot | Agent::Grok | Agent::Antigravity => {
+                out.extend(scanners::live_agents::contexts(agent, procs))
+            }
         }
     }
     out.sort_by(|a, b| {

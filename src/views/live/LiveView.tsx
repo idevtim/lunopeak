@@ -271,7 +271,7 @@ export function LiveView() {
             <EmptyState
               icon={Activity}
               title="No agents running"
-              body="Start Claude Code, Codex or Cursor in a project. It shows up here within a few seconds."
+              body="Start Claude Code, Codex, Copilot, Grok Build or Antigravity in a project. It shows up here within a few seconds."
             />
           ) : (
             <>
