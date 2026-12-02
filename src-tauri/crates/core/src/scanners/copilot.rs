@@ -393,6 +393,35 @@ pub fn read_events(log: &Path) -> Vec<crate::models::SessionEvent> {
     use super::tool_names::{args_object, canonical, clip, summarize};
     let Ok(f) = File::open(log) else { return Vec::new() };
     let mut out = Vec::new();
+    // Copilot runs tool calls in parallel and logs each result when it
+    // finishes, so results can arrive out of order. Replay pairs a result
+    // with the oldest unanswered call, so emit results in call order:
+    // `open` holds unanswered call ids, `done` early results by call id.
+    let mut open: std::collections::VecDeque<String> = Default::default();
+    let mut done: HashMap<String, SessionEvent> = HashMap::new();
+    // Emit answered calls from the front; with `all`, unanswered ones get an
+    // empty result so later results still line up.
+    let flush = |out: &mut Vec<SessionEvent>,
+                 open: &mut std::collections::VecDeque<String>,
+                 done: &mut HashMap<String, SessionEvent>,
+                 all: bool| {
+        while let Some(id) = open.front() {
+            match done.remove(id) {
+                Some(r) => out.push(r),
+                None if all => out.push(SessionEvent {
+                    ts: out.last().map_or(0, |e| e.ts),
+                    kind: "tool_result".into(),
+                    text: None,
+                    tool_name: None,
+                    tool_summary: None,
+                    tool_result: None,
+                    is_error: false,
+                }),
+                None => break,
+            }
+            open.pop_front();
+        }
+    };
     for line in BufReader::new(f).lines().map_while(std::result::Result::ok) {
         let Ok(ev) = serde_json::from_str::<Value>(&line) else { continue };
         let ts = ev.get("timestamp").and_then(Value::as_str).and_then(parse_ts).unwrap_or(0);
@@ -409,11 +438,13 @@ pub fn read_events(log: &Path) -> Vec<crate::models::SessionEvent> {
         match ev.get("type").and_then(Value::as_str).unwrap_or("") {
             "user.message" => {
                 if let Some(t) = str_at(data, "content") {
+                    flush(&mut out, &mut open, &mut done, true);
                     out.push(SessionEvent { text: Some(t), ..event("user") });
                 }
             }
             "assistant.message" => {
                 if let Some(t) = str_at(data, "content").filter(|t| !t.trim().is_empty()) {
+                    flush(&mut out, &mut open, &mut done, true);
                     out.push(SessionEvent { text: Some(t), ..event("assistant") });
                 }
             }
@@ -421,6 +452,9 @@ pub fn read_events(log: &Path) -> Vec<crate::models::SessionEvent> {
                 let raw = str_at(data, "toolName").unwrap_or_default();
                 let tool = canonical(&raw);
                 let summary = summarize(&tool, &args_object(data.get("arguments")));
+                if let Some(id) = str_at(data, "toolCallId") {
+                    open.push_back(id);
+                }
                 out.push(SessionEvent { tool_name: Some(tool), tool_summary: Some(summary), ..event("tool_use") });
             }
             "tool.execution_complete" => {
@@ -436,15 +470,23 @@ pub fn read_events(log: &Path) -> Vec<crate::models::SessionEvent> {
                         other => other.to_string(),
                     })
                     .map(|r| clip(&r, 2000));
-                out.push(SessionEvent {
+                let ev = SessionEvent {
                     tool_result: result,
                     is_error: data.get("success").and_then(Value::as_bool) == Some(false),
                     ..event("tool_result")
-                });
+                };
+                match str_at(data, "toolCallId").filter(|id| open.contains(id)) {
+                    Some(id) => {
+                        done.insert(id, ev);
+                        flush(&mut out, &mut open, &mut done, false);
+                    }
+                    None => out.push(ev),
+                }
             }
             _ => {}
         }
     }
+    flush(&mut out, &mut open, &mut done, true);
     out
 }
 
@@ -565,6 +607,37 @@ mod tests {
     }
 
     /// `cargo test -p lunopeak-core copilot_live -- --ignored --nocapture`
+    #[test]
+    fn parallel_results_follow_their_calls() {
+        // Shaped like a real CLI run (2026-12-02): bash started before grep,
+        // grep finished first, and one call never finished.
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("events.jsonl");
+        std::fs::write(&log, concat!(
+            r#"{"type":"tool.execution_start","data":{"toolCallId":"a","toolName":"view","arguments":{"path":"/r/package.json"}},"timestamp":"2026-12-02T13:50:00Z"}"#, "\n",
+            r#"{"type":"tool.execution_start","data":{"toolCallId":"b","toolName":"bash","arguments":{"command":"npm test"}},"timestamp":"2026-12-02T13:50:00Z"}"#, "\n",
+            r#"{"type":"tool.execution_start","data":{"toolCallId":"c","toolName":"grep","arguments":{"pattern":"add"}},"timestamp":"2026-12-02T13:50:00Z"}"#, "\n",
+            r#"{"type":"tool.execution_start","data":{"toolCallId":"d","toolName":"view","arguments":{"path":"/r/x"}},"timestamp":"2026-12-02T13:50:00Z"}"#, "\n",
+            r#"{"type":"tool.execution_complete","data":{"toolCallId":"a","success":true,"result":{"content":"pkg"}},"timestamp":"2026-12-02T13:50:01Z"}"#, "\n",
+            r#"{"type":"tool.execution_complete","data":{"toolCallId":"c","success":true,"result":{"content":"test.js:1"}},"timestamp":"2026-12-02T13:50:01Z"}"#, "\n",
+            r#"{"type":"tool.execution_complete","data":{"toolCallId":"b","success":false,"result":{"content":"fail"}},"timestamp":"2026-12-02T13:50:02Z"}"#, "\n",
+            r#"{"type":"assistant.message","data":{"content":"Done."},"timestamp":"2026-12-02T13:50:03Z"}"#, "\n",
+        )).unwrap();
+        let ev = read_events(&log);
+        let row = |e: &crate::models::SessionEvent| {
+            (e.kind.clone(), e.tool_name.clone().or(e.tool_result.clone()).unwrap_or_default(), e.is_error)
+        };
+        let rows: Vec<_> = ev.iter().map(row).collect();
+        let s = |k: &str, v: &str, err: bool| (k.to_string(), v.to_string(), err);
+        assert_eq!(rows, [
+            s("tool_use", "Read", false), s("tool_use", "Bash", false), s("tool_use", "Grep", false), s("tool_use", "Read", false),
+            s("tool_result", "pkg", false), s("tool_result", "fail", true), s("tool_result", "test.js:1", false),
+            s("tool_result", "", false),
+            s("assistant", "", false),
+        ]);
+        assert_eq!(ev[1].tool_summary.as_deref(), Some("npm test"));
+    }
+
     #[test]
     #[ignore]
     fn copilot_live() {
