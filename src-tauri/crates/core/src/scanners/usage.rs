@@ -64,7 +64,12 @@ pub fn collect(agents: &AgentSources, force: bool) -> UsageLimits {
         // off but keeps its stored value, so honor both here.
         let cursor = scope.spawn(|| cursor_usage(agents.cursor && agents.cursor_web));
         // Through the user's own `gh` login, like the PR views.
-        let copilot = scope.spawn(|| agents.copilot.then(|| super::copilot_web::usage(force)).flatten());
+        // Only for Copilot users: the toggle defaults on for everyone.
+        let copilot = scope.spawn(|| {
+            (agents.copilot && super::install::installed_agents().copilot)
+                .then(|| super::copilot_web::usage(force))
+                .flatten()
+        });
         // Opt-in: reads a token off the running Antigravity app's command line.
         let antigravity = scope.spawn(|| {
             (agents.antigravity && agents.antigravity_limits)

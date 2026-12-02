@@ -280,6 +280,9 @@ pub fn parse_session(id: &str, dir: &Path, transcript: Option<&Path>) -> Option<
 /// A session's events for Session replay and Transcripts. The transcript
 /// has no timestamps, so events are spread evenly over the session.
 pub fn detail(id: &str) -> Option<crate::models::SessionDetail> {
+    if !super::tool_names::safe_id(id) {
+        return None;
+    }
     let root = agent_host_dir()?;
     let dir = root.join("sessions").join(id);
     let transcript = transcripts(&root).remove(id);
@@ -345,10 +348,11 @@ pub fn read_events(transcript: &Path, start: i64, end: i64) -> Vec<crate::models
             }
         }
     }
-    let n = out.len().max(1) as i64;
+    // First event at the start, last at the end, the rest evenly between.
+    let gaps = (out.len() as i64 - 1).max(1);
     let span = (end - start).max(0);
     for (i, e) in out.iter_mut().enumerate() {
-        e.ts = start + span * i as i64 / n;
+        e.ts = start + span * i as i64 / gaps;
     }
     out
 }

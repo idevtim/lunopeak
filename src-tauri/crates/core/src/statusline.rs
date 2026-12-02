@@ -115,20 +115,41 @@ fn write_atomic(path: &Path, contents: &str) -> Result<()> {
 
 // ── CLI entry ──────────────────────────────────────────────────────────
 
-/// `LunoPeak statusline [--chain]`. Always exits 0 — a non-zero exit or a
-/// stray error on stdout would replace the user's status line with noise.
+/// `LunoPeak statusline [--chain] [--agent <id>]`. Always exits 0 — a
+/// non-zero exit or a stray error on stdout would replace the user's status
+/// line with noise. `--agent` names a CLI other than Claude Code (Grok Build,
+/// Antigravity) running the line.
 pub fn run_cli(args: &[String]) -> i32 {
     let chain = args.iter().any(|a| a == "--chain");
+    let agent = args
+        .iter()
+        .position(|a| a == "--agent")
+        .and_then(|i| args.get(i + 1))
+        .map(String::as_str)
+        .unwrap_or("claude");
+    let claude = agent == "claude";
     let mut raw = String::new();
     let _ = std::io::stdin().take(4 << 20).read_to_string(&mut raw);
     let input: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
-    if !input.is_null() {
+    // Claude's per-session context windows; other agents' ids would only
+    // clutter that folder.
+    if claude && !input.is_null() {
         record_session(&input);
     }
 
     let prefs = load_prefs();
     let mut extras = Extras::load();
-    extras.working = prefs.owl && session_working(&input);
+    if claude {
+        extras.working = prefs.owl && session_working(&input);
+    } else {
+        // The cached 5-hour / weekly / per-model windows are Claude's plan;
+        // another agent shows only the limits its own payload carries. Its
+        // transcript isn't Claude's either, so the owl can't tell it's busy.
+        extras.five_hour = None;
+        extras.seven_day = None;
+        extras.scoped.clear();
+        extras.working = false;
+    }
     let mut out = String::new();
     if chain {
         if let Some(prev) = run_chained(&raw) {
@@ -1190,7 +1211,7 @@ fn install_grok_at(path: &Path, exe: &str) -> Result<()> {
     let ui = ui.as_table_mut().ok_or_else(|| anyhow!("[ui] in ~/.grok/config.toml isn't a table"))?;
     let mut line = toml_edit::Table::new();
     line["type"] = toml_edit::value("command");
-    line["command"] = toml_edit::value(command_for(exe, false));
+    line["command"] = toml_edit::value(format!("{} --agent grok", command_for(exe, false)));
     // Once a second, so the owl animates.
     line["refresh_interval"] = toml_edit::value(1);
     ui.insert("status_line", toml_edit::Item::Table(line));
@@ -1229,7 +1250,11 @@ fn install_agy_at(path: &Path, exe: &str) -> Result<()> {
     let obj = settings.as_object_mut().ok_or_else(|| anyhow!("Antigravity's settings.json isn't an object"))?;
     obj.insert(
         "statusLine".into(),
-        serde_json::json!({ "type": "command", "command": command_for(exe, false), "enabled": true }),
+        serde_json::json!({
+            "type": "command",
+            "command": format!("{} --agent antigravity", command_for(exe, false)),
+            "enabled": true,
+        }),
     );
     std::fs::write(path, serde_json::to_string_pretty(&settings)?)?;
     Ok(())

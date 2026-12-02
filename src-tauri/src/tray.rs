@@ -170,17 +170,9 @@ fn refresh_statusline_snapshot(app: &AppHandle, settings: &Settings) {
     if !crate::statusline::snapshot_due() {
         return;
     }
-    let mut sessions = Vec::new();
-    if settings.agents.claude_code {
-        if let Ok(s) = scanners::sessions::scan_all(app.state::<crate::scanners::sessions::Cache>().inner()) {
-            sessions.extend(s);
-        }
-    }
-    if settings.agents.codex {
-        if let Ok(s) = scanners::codex::scan_all(app.state::<crate::scanners::codex::Cache>().inner()) {
-            sessions.extend(s);
-        }
-    }
+    let caches = app.state::<lunopeak_core::feeds::SessionCaches>();
+    let src = lunopeak_core::feeds::Sources::from(&settings.agents);
+    let sessions = lunopeak_core::feeds::sessions(src, caches.inner()).unwrap_or_default();
     crate::statusline::write_snapshot(&scanners::sessions::costs(&sessions).by_day);
 }
 

@@ -92,6 +92,12 @@ pub fn detail(s: crate::models::Session, events: Vec<crate::models::SessionEvent
     }
 }
 
+/// A session id that's safe to join onto a folder: one plain path component,
+/// as every agent mints them (UUIDs). Ids reach us over IPC.
+pub fn safe_id(id: &str) -> bool {
+    !id.is_empty() && id != "." && id != ".." && !id.contains(['/', '\\', '\0'])
+}
+
 /// A transcript body cut to what replay shows.
 pub fn clip(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
@@ -112,6 +118,14 @@ mod tests {
         assert_eq!(summarize("Read", &v(r#"{"TargetFile":"/w/a.ts"}"#)), "/w/a.ts");
         assert_eq!(summarize("Grep", &v(r#"{"Query":"todo","SearchPath":"/w"}"#)), "todo in /w");
         assert_eq!(summarize("github/issue_read", &v(r#"{"issue":"12"}"#)), "12");
+    }
+
+    #[test]
+    fn session_ids_stay_inside_their_folder() {
+        assert!(super::safe_id("a56755bc-d14f-4cd1-8927-f5e1af6d54b7"));
+        for bad in ["", ".", "..", "../x", "/etc/passwd", "a\\b"] {
+            assert!(!super::safe_id(bad), "{bad}");
+        }
     }
 
     #[test]

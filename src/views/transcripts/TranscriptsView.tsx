@@ -1,3 +1,4 @@
+import { canReplay } from "@/lib/sessionNav";
 import { agentInfo } from "@/lib/agents";
 import { AgentIcon } from "@/components/ui/AgentIcon";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -48,7 +49,8 @@ export function TranscriptsView() {
   // Searching: chats with text hits plus chats whose repo or branch matches
   // the query. Otherwise: every chat, newest first.
   const list = useMemo(() => {
-    const all = sessions.data ?? [];
+    // Codex and Cursor keep no readable transcript.
+    const all = (sessions.data ?? []).filter(canReplay);
     if (!searching) return all.map((s) => ({ session: s, matches: 0 }));
     const hits = new Map((search.data ?? []).map((m) => [m.sessionId, m.matches]));
     const q = debounced.toLowerCase();
@@ -86,7 +88,7 @@ export function TranscriptsView() {
     );
   }
 
-  if ((sessions.data ?? []).length === 0) {
+  if ((sessions.data ?? []).filter(canReplay).length === 0) {
     return (
       <Page>
         <PageHeader title="Transcripts" lead="Search inside every conversation." />

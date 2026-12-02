@@ -25,6 +25,7 @@ const CONTEXT_WINDOW_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_FEED: usize = 100;
 
 /// One session's recent state, whatever the agent.
+#[derive(Clone)]
 struct Recent {
     id: String,
     cwd: Option<String>,
@@ -38,6 +39,37 @@ struct Recent {
     /// The process that has it open, when the agent records one.
     pid: Option<u32>,
     busy: Option<bool>,
+}
+
+/// Parsed sessions by (agent, log), reused while the log's mtime and size
+/// are unchanged: the Live view polls every few seconds and these logs grow
+/// to megabytes.
+type Stamp = Vec<(Option<SystemTime>, u64)>;
+static MEMO: std::sync::Mutex<Option<HashMap<(Agent, PathBuf), (Stamp, Option<Recent>)>>> =
+    std::sync::Mutex::new(None);
+
+fn stamp(files: &[PathBuf]) -> Stamp {
+    files
+        .iter()
+        .map(|f| {
+            let m = f.metadata().ok();
+            (m.as_ref().and_then(|m| m.modified().ok()), m.map_or(0, |m| m.len()))
+        })
+        .collect()
+}
+
+/// `build` for `key`, or the copy made when `files` last looked like this.
+fn memo(agent: Agent, key: &Path, files: &[PathBuf], build: impl FnOnce() -> Option<Recent>) -> Option<Recent> {
+    let st = stamp(files);
+    let k = (agent, key.to_path_buf());
+    if let Some((seen, r)) = MEMO.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).get(&k) {
+        if *seen == st {
+            return r.clone();
+        }
+    }
+    let r = build();
+    MEMO.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(k, (st, r.clone()));
+    r
 }
 
 fn modified(p: &Path) -> Option<SystemTime> {
@@ -61,16 +93,29 @@ fn copilot_recent(max_age: Duration) -> Vec<Recent> {
         if mtime < cutoff {
             continue;
         }
-        let Some(session) = copilot::parse_session(&log) else { continue };
-        let dir = log.parent().unwrap_or(&root);
-        let events = copilot::read_events(&log);
-        let (used, model, busy) = copilot_tail(&log);
-        let model = model.or(session.model.clone());
+        let dir = log.parent().unwrap_or(&root).to_path_buf();
+        let parsed = memo(Agent::Copilot, &log, &[log.clone(), dir.join("workspace.yaml")], || {
+            let session = copilot::parse_session(&log)?;
+            let (used, model, busy) = copilot_tail(&log);
+            Some(Recent {
+                id: session.id.clone(),
+                cwd: session.project_path.clone(),
+                name: copilot::workspace_yaml(&dir).remove("name"),
+                model: model.or(session.model.clone()),
+                events: copilot::read_events(&log),
+                modified: mtime,
+                used_tokens: used,
+                window_tokens: None,
+                pid: None,
+                busy,
+            })
+        });
+        let Some(mut r) = parsed else { continue };
         // The desktop app keeps the session's real limit; the CLI doesn't.
         let row: Option<(Option<String>, Option<i64>, Option<i64>)> = conn.as_ref().and_then(|c| {
             c.query_row(
                 "SELECT title, context_current_tokens, context_input_token_limit FROM sessions WHERE id = ?1",
-                [&session.id],
+                [&r.id],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()
@@ -78,21 +123,15 @@ fn copilot_recent(max_age: Duration) -> Vec<Recent> {
             .flatten()
         });
         let (title, db_used, db_limit) = row.unwrap_or((None, None, None));
-        let window = db_limit
+        r.window_tokens = db_limit
             .map(|l| l as u64)
-            .or_else(|| model.as_deref().and_then(|m| windows.get(m).copied()));
-        out.push(Recent {
-            id: session.id.clone(),
-            cwd: session.project_path.clone(),
-            name: title.or_else(|| copilot::workspace_yaml(dir).remove("name")),
-            model,
-            events,
-            modified: mtime,
-            used_tokens: used.or(db_used.map(|u| u as u64)),
-            window_tokens: window,
-            pid: copilot_pid(dir),
-            busy,
-        });
+            .or_else(|| r.model.as_deref().and_then(|m| windows.get(m).copied()));
+        r.name = title.or(r.name);
+        r.used_tokens = r.used_tokens.or(db_used.map(|u| u as u64));
+        r.modified = mtime;
+        // The holder changes without the log changing.
+        r.pid = copilot_pid(&dir);
+        out.push(r);
     }
     out
 }
@@ -166,26 +205,34 @@ fn grok_recent(max_age: Duration) -> Vec<Recent> {
             .chain(transcript.and_then(|t| modified(t)))
             .max();
         let Some(mtime) = mtime.filter(|m| *m >= cutoff) else { continue };
-        let Some(session) = grok::parse_session(&id, &path, transcript.map(PathBuf::as_path)) else { continue };
-        let events = transcript
-            .map(|t| grok::read_events(t, session.start_ts, session.end_ts))
-            .unwrap_or_default();
-        let meta: Value = std::fs::read(path.join("meta.json"))
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or(Value::Null);
-        out.push(Recent {
-            id,
-            cwd: session.project_path.clone(),
-            name: meta.get("title").and_then(Value::as_str).map(str::to_string),
-            window_tokens: session.model.as_deref().and_then(|m| windows.get(m).copied()),
-            used_tokens: grok_last_prompt(&path),
-            model: session.model,
-            events,
-            modified: mtime,
-            pid: None,
-            busy: None,
+        let mut files = vec![path.join("usage.json"), path.join("meta.json")];
+        files.extend(transcript.cloned());
+        let parsed = memo(Agent::Grok, &path, &files, || {
+            let session = grok::parse_session(&id, &path, transcript.map(PathBuf::as_path))?;
+            let events = transcript
+                .map(|t| grok::read_events(t, session.start_ts, session.end_ts))
+                .unwrap_or_default();
+            let meta: Value = std::fs::read(path.join("meta.json"))
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or(Value::Null);
+            Some(Recent {
+                id: id.clone(),
+                cwd: session.project_path.clone(),
+                name: meta.get("title").and_then(Value::as_str).map(str::to_string),
+                window_tokens: session.model.as_deref().and_then(|m| windows.get(m).copied()),
+                used_tokens: grok_last_prompt(&path),
+                model: session.model,
+                events,
+                modified: mtime,
+                pid: None,
+                busy: None,
+            })
         });
+        if let Some(mut r) = parsed {
+            r.modified = mtime;
+            out.push(r);
+        }
     }
     out
 }
@@ -234,27 +281,33 @@ fn antigravity_recent(max_age: Duration) -> Vec<Recent> {
         if mtime < cutoff {
             continue;
         }
-        let ws = workspaces.get_or_insert_with(|| antigravity::workspaces(&roots));
-        let Some(session) = antigravity::parse_conversation(&id, &logs, ws.get(&id).map(Vec::as_slice).unwrap_or(&[])) else {
-            continue;
-        };
-        // Fill as of the latest model step.
-        let used = antigravity::read_steps(&logs).iter().rev().find_map(|s| {
-            let u = antigravity::step_usage(s)?;
-            Some(u.input + u.cache_read)
+        let files = antigravity::step_files(&logs);
+        let parsed = memo(Agent::Antigravity, &logs, &files, || {
+            let ws = workspaces.get_or_insert_with(|| antigravity::workspaces(&roots));
+            let session =
+                antigravity::parse_conversation(&id, &logs, ws.get(&id).map(Vec::as_slice).unwrap_or(&[]))?;
+            // Fill as of the latest model step.
+            let used = antigravity::read_steps(&logs).iter().rev().find_map(|s| {
+                let u = antigravity::step_usage(s)?;
+                Some(u.input + u.cache_read)
+            });
+            Some(Recent {
+                id: id.clone(),
+                cwd: session.project_path.clone(),
+                name: None,
+                window_tokens: session.model.as_deref().map(antigravity_window),
+                model: session.model,
+                events: antigravity::read_events(&logs),
+                used_tokens: used,
+                modified: mtime,
+                pid: None,
+                busy: None,
+            })
         });
-        out.push(Recent {
-            id,
-            cwd: session.project_path.clone(),
-            name: None,
-            window_tokens: session.model.as_deref().map(antigravity_window),
-            model: session.model,
-            events: antigravity::read_events(&logs),
-            used_tokens: used,
-            modified: mtime,
-            pid: None,
-            busy: None,
-        });
+        if let Some(mut r) = parsed {
+            r.modified = mtime;
+            out.push(r);
+        }
     }
     out
 }

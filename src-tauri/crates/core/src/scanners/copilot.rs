@@ -377,6 +377,9 @@ pub fn parse_session(log: &Path) -> Option<Session> {
 
 /// A session's events for Session replay and Transcripts.
 pub fn detail(id: &str) -> Option<crate::models::SessionDetail> {
+    if !super::tool_names::safe_id(id) {
+        return None;
+    }
     let root = session_state_dir()?;
     let log = [root.join(id).join("events.jsonl"), root.join(format!("{id}.jsonl"))]
         .into_iter()
