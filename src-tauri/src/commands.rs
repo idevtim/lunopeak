@@ -1095,13 +1095,15 @@ pub async fn get_live_contexts(
 //
 // Kept apart from the local commands on purpose: Ports, Repos, Worktrees and
 // the dashboard join processes and sessions on cwd or pid alone, so remote
-// rows only reach the views that call these and know about `host`. The tray,
-// status line and budget alerts stay this-machine only.
+// rows only reach the views that call these and know about `host`. The menu
+// bar's "Running now" list shows other machines' running sessions too; its
+// plan limits, today's cost, the status line and budget alerts stay
+// this-machine only.
 
 /// Where to read other machines from, and this machine's id (skipped), or
 /// `None` when reading other machines is off. Directly paired machines come
 /// first, so one that also writes to the shared folder is read fresh.
-fn remote_root(app: &AppHandle, cache: &SettingsCache) -> Option<(Vec<std::path::PathBuf>, Option<String>)> {
+pub(crate) fn remote_root(app: &AppHandle, cache: &SettingsCache) -> Option<(Vec<std::path::PathBuf>, Option<String>)> {
     let s = cache.load(app).ok()?;
     if !s.remote.enabled {
         return None;

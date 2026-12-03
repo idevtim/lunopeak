@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import { ChevronDown, Power, Settings as SettingsIcon, TriangleAlert } from "lucide-react";
+import { MachinePill } from "@/components/ui/MachinePill";
 import { ProviderIcon } from "@/components/ui/ProviderIcon";
 import { Skeleton } from "@/components/ui/Skeleton";
 import {
@@ -50,7 +51,9 @@ import { TraySettings } from "./TraySettings";
  *   - status banner, only when a limit is getting close
  *   - "Plan limits": one line per enabled provider (its fullest window), which
  *     opens into a card with every window; one at 70%+ opens on its own
- *   - "Running now": live sessions and how full each chat's context is
+ *   - "Running now": live sessions and how full each chat's context is, this
+ *     machine's first, then other machines' (with their name) when Settings →
+ *     Other machines is on
  *   - footer: spend today / 30 days, Open LunoPeak, Quit
  *
  * On macOS the page is hosted in a system NSPopover (`tray_popover.rs`),
@@ -66,7 +69,13 @@ export function TrayPanelView() {
   });
   const costs = useQuery(queries.costs);
   const contexts = useQuery({ ...queries.liveContexts, refetchInterval: 5000 });
-  const running = contexts.data ?? [];
+  // Other machines' running sessions (Settings → Other machines), after this
+  // machine's. Empty when that's off. Read-only, like everywhere else.
+  const remote = useQuery({ ...queries.remoteLive, refetchInterval: 5000 });
+  const running = useMemo(
+    () => [...(contexts.data ?? []), ...(remote.data?.contexts ?? [])],
+    [contexts.data, remote.data],
+  );
   const settings = useQuery(queries.settings);
   const queryClient = useQueryClient();
   const providers = limits.data?.providers ?? [];
@@ -130,6 +139,7 @@ export function TrayPanelView() {
       void queryClient.invalidateQueries({ queryKey: queries.usageLimits.queryKey });
       void queryClient.invalidateQueries({ queryKey: queries.costs.queryKey });
       void queryClient.invalidateQueries({ queryKey: queries.liveContexts.queryKey });
+      void queryClient.invalidateQueries({ queryKey: queries.remoteLive.queryKey });
     }).then((fn) => unlisteners.push(fn));
     // DOM-native blur on this webview's window — scoped to the tray panel
     // only. We can't use Tauri's global `listen("tauri://blur")` because it
@@ -832,7 +842,7 @@ function RunningNow({ running, delay }: { running: LiveContext[]; delay: number 
       </div>
       <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto">
         {running.map((c) => (
-          <RunningRow key={`${c.agent}:${c.sessionId}`} ctx={c} />
+          <RunningRow key={`${c.host ?? ""}:${c.agent}:${c.sessionId}`} ctx={c} />
         ))}
       </ul>
     </StaggerItem>
@@ -858,8 +868,10 @@ function RunningRow({ ctx }: { ctx: LiveContext }) {
     <li
       title={[
         title,
+        ctx.host ? `On ${ctx.host}` : null,
         distinctFolder,
-        ctx.pid != null ? `PID ${ctx.pid}` : null,
+        // Another machine's pid means nothing here.
+        ctx.pid != null && !ctx.host ? `PID ${ctx.pid}` : null,
         formatContextTokens(ctx),
       ]
         .filter(Boolean)
@@ -878,7 +890,12 @@ function RunningRow({ ctx }: { ctx: LiveContext }) {
         className={cn("shrink-0", providerAccent(ctx.agent).text)}
       />
       <div className="min-w-0 flex-1">
-        <div className="truncate text-[12px]">{title}</div>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-[12px]">{title}</span>
+          {ctx.host && (
+            <MachinePill host={ctx.host} className="max-w-[110px] px-1.5 py-0 text-[10.5px]" />
+          )}
+        </div>
         <div
           className={cn(
             "truncate text-[11px]",
