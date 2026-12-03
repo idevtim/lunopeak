@@ -102,6 +102,13 @@ pub fn record_window(app: &AppHandle) {
     record_self(app, WINDOW_PIDFILE);
 }
 
+/// Whether the window process is up. The menu-bar agent leaves fetching
+/// paired machines to it while it is, since Settings shows that process's
+/// link status.
+pub fn window_running(app: &AppHandle) -> bool {
+    live_pid(app, WINDOW_PIDFILE).is_some()
+}
+
 /// Read a live PID from a pidfile, or `None` if absent/stale.
 fn live_pid(app: &AppHandle, name: &str) -> Option<u32> {
     let path = config_file(app, name)?;

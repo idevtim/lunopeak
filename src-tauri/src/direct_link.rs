@@ -1,10 +1,13 @@
-//! Keeps directly paired machines' snapshots fresh in the window process.
+//! Keeps directly paired machines' snapshots fresh.
 //!
 //! Every few seconds (or right away when woken), each paired machine's
 //! `live.json` / `sessions.json` are fetched into `<app dir>/remote-cache/`
 //! with `lunopeak_core::direct::sync`. The hub then reads that folder like a
 //! shared folder, so pulled data goes through the same checks as synced data.
-//! Only the window process runs this: the menu bar never shows other machines.
+//! The window process runs this, and so does the macOS menu-bar agent, whose
+//! "Running now" list shows other machines too and which outlives the window:
+//! it fetches only while no window process is up (the window's fetches carry
+//! the link status Settings shows), but reads the hub every pass either way.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -128,22 +131,37 @@ pub fn cache_root() -> Option<PathBuf> {
     Some(app_dir()?.join(direct::CACHE_DIR))
 }
 
-/// Start the fetch loop. Call once, from the window process.
+/// Start the fetch loop. Call once per process: the window process, and on
+/// macOS the menu-bar agent too.
 pub fn start(app: AppHandle) {
     let links = app.state::<DirectLinks>().inner().clone();
     let _ = std::thread::Builder::new()
         .name("lunopeak-direct".into())
         .spawn(move || loop {
-            let enabled = app
-                .state::<SettingsCache>()
-                .load(&app)
-                .map(|s| s.remote.enabled)
-                .unwrap_or(false);
-            if enabled {
-                sync_all(&links, &app.state::<Discovery>());
+            if let Some((roots, me)) = crate::commands::remote_root(&app, app.state::<SettingsCache>().inner()) {
+                if should_fetch(&app) {
+                    sync_all(&links, &app.state::<Discovery>());
+                }
+                // Read every machine each pass, not only when a view asks.
+                // The hub counts a machine as live from when *it* sees the
+                // file change, so one whose last write landed while the menu
+                // bar was closed (and that has since gone quiet) would
+                // otherwise show as running for a few minutes after opening.
+                // Unchanged files cost a stat each.
+                let _ = app.state::<lunopeak_core::hub::Hub>().live(&roots, me.as_deref());
             }
             links.sleep();
         });
+}
+
+/// The menu-bar agent leaves fetching to a running window process.
+fn should_fetch(app: &AppHandle) -> bool {
+    #[cfg(target_os = "macos")]
+    if crate::is_menubar_agent() {
+        return !crate::macos_agent::window_running(app);
+    }
+    let _ = app;
+    true
 }
 
 /// Start a fetch for every paired machine that doesn't have one running.
@@ -229,8 +247,9 @@ fn now_ms() -> i64 {
 }
 
 /// Browses the local network for sharing machines, started the first time
-/// Settings asks (so macOS's Local Network prompt appears only when someone
-/// is adding a machine), and kept for the life of the window process.
+/// Settings asks or a paired machine is fetched (so macOS's Local Network
+/// prompt appears only once someone adds a machine), and kept for the life
+/// of the process.
 #[derive(Default)]
 pub struct Discovery {
     browser: Mutex<Option<lunopeak_core::discovery::Browser>>,

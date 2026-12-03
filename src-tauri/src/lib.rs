@@ -162,6 +162,9 @@ pub fn run() {
                 // "Share this machine" lives here: this process is up
                 // whenever LunoPeak is, the window process isn't.
                 sharing::start(app.handle().clone());
+                // "Running now" shows other machines' sessions, and this
+                // process outlives the window, so it keeps them fresh too.
+                direct_link::start(app.handle().clone());
                 if let Err(err) = tray::install(app.handle()) {
                     crate::elog!(error, "tray", "install failed: {err}");
                 }
@@ -195,7 +198,7 @@ pub fn run() {
                     macos_agent::write_pending_route(app.handle(), &route);
                 }
             }
-            // Keep directly paired machines' data fresh (window process only).
+            // Keep directly paired machines' data fresh.
             direct_link::start(app.handle().clone());
             // Windows and Linux run one process, so it shares too.
             #[cfg(not(target_os = "macos"))]
