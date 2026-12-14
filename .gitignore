@@ -58,6 +58,7 @@ src-tauri/icons/.preview/
 # `scripts/private-sync.sh` backs them up to the private archive repo.
 # Keep this list in step with PATHS in that script.
 .claude/
+.codex/
 .agents/
 posts/
 docs/superpowers/
