@@ -635,28 +635,10 @@ fn session_files() -> Vec<serde_json::Value> {
         .collect()
 }
 
-/// One `sessions/<pid>.json`: the session's cwd and when it started (ms).
-pub(crate) struct SessionFile {
-    pub cwd: Option<String>,
-    pub started_at_ms: Option<u64>,
-}
-
-/// pid → its Claude Code session file. The process scan uses it to keep a
-/// claude process whose own cwd it would otherwise drop (the home folder,
-/// where a new terminal or an ssh login starts).
-pub(crate) fn session_cwds() -> HashMap<u32, SessionFile> {
-    session_files()
-        .iter()
-        .filter(|v| v.get("sessionId").is_some_and(|s| s.is_string()))
-        .filter_map(|v| {
-            let pid = v.get("pid")?.as_u64()? as u32;
-            let file = SessionFile {
-                cwd: v.get("cwd").and_then(|c| c.as_str()).map(str::to_string),
-                started_at_ms: v.get("startedAt").and_then(|t| t.as_u64()),
-            };
-            Some((pid, file))
-        })
-        .collect()
+/// Read only the candidate process's record when its OS cwd is unusable.
+pub(crate) fn session_file(pid: u32) -> Option<serde_json::Value> {
+    let path = dirs::home_dir()?.join(".claude/sessions").join(format!("{pid}.json"));
+    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
 pub(crate) fn is_temp_path(path: &str) -> bool {
