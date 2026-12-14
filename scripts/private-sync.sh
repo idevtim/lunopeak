@@ -44,6 +44,8 @@ BRANCH="main"
 PATHS=(
   ".claude/settings.json"
   ".claude/skills"
+  ".codex/config.toml"
+  ".codex/rules/lunopeak.rules"
   ".agents"
   "posts"
   "docs/superpowers"
