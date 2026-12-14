@@ -529,19 +529,7 @@ const TAIL_BYTES_MAX: u64 = 8 * 1024 * 1024;
 /// whose latest main-chain assistant turn carries the prompt size — that is
 /// the context window fill Claude Code itself reports.
 pub fn contexts() -> Vec<LiveContext> {
-    let Some(dir) = dirs::home_dir().map(|h| h.join(".claude").join("sessions")) else {
-        return Vec::new();
-    };
-    let Ok(read_dir) = std::fs::read_dir(&dir) else {
-        return Vec::new();
-    };
-    let files: Vec<serde_json::Value> = read_dir
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("json"))
-        .filter_map(|p| std::fs::read_to_string(p).ok())
-        .filter_map(|raw| serde_json::from_str(&raw).ok())
-        .collect();
+    let files = session_files();
     if files.is_empty() {
         return Vec::new();
     }
@@ -629,7 +617,49 @@ pub fn contexts() -> Vec<LiveContext> {
     out
 }
 
-fn is_temp_path(path: &str) -> bool {
+/// Every `~/.claude/sessions/<pid>.json`, parsed. Includes stale files whose
+/// process has exited; callers check the pid themselves.
+fn session_files() -> Vec<serde_json::Value> {
+    let Some(dir) = dirs::home_dir().map(|h| h.join(".claude").join("sessions")) else {
+        return Vec::new();
+    };
+    let Ok(read_dir) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    read_dir
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("json"))
+        .filter_map(|p| std::fs::read_to_string(p).ok())
+        .filter_map(|raw| serde_json::from_str(&raw).ok())
+        .collect()
+}
+
+/// One `sessions/<pid>.json`: the session's cwd and when it started (ms).
+pub(crate) struct SessionFile {
+    pub cwd: Option<String>,
+    pub started_at_ms: Option<u64>,
+}
+
+/// pid → its Claude Code session file. The process scan uses it to keep a
+/// claude process whose own cwd it would otherwise drop (the home folder,
+/// where a new terminal or an ssh login starts).
+pub(crate) fn session_cwds() -> HashMap<u32, SessionFile> {
+    session_files()
+        .iter()
+        .filter(|v| v.get("sessionId").is_some_and(|s| s.is_string()))
+        .filter_map(|v| {
+            let pid = v.get("pid")?.as_u64()? as u32;
+            let file = SessionFile {
+                cwd: v.get("cwd").and_then(|c| c.as_str()).map(str::to_string),
+                started_at_ms: v.get("startedAt").and_then(|t| t.as_u64()),
+            };
+            Some((pid, file))
+        })
+        .collect()
+}
+
+pub(crate) fn is_temp_path(path: &str) -> bool {
     let tmp = std::env::temp_dir();
     let canonical = tmp.canonicalize().unwrap_or_else(|_| tmp.clone());
     let p = Path::new(path);

@@ -37,6 +37,10 @@ const WINDOWS_SYSTEM_PREFIXES: &[&str] = &[
     "c:\\programdata",
 ];
 
+/// `startedAt` in a Claude session file comes after its process starts; the
+/// process start time is whole seconds, so allow for rounding.
+const PID_FILE_SLACK_MS: u64 = 5_000;
+
 pub fn scan() -> Vec<ActiveProcess> {
     let mut sys = System::new_with_specifics(
         RefreshKind::new().with_processes(ProcessRefreshKind::everything()),
@@ -55,6 +59,9 @@ pub fn scan() -> Vec<ActiveProcess> {
     // unreadable. The active project lives in the latest rollout's
     // `session_meta.cwd` instead.
     let mut codex_session_cwd: Option<Option<String>> = None;
+    // Read only when a claude process fails the cwd check.
+    let mut claude_sessions: Option<std::collections::HashMap<u32, super::live::SessionFile>> =
+        None;
 
     let mut out = Vec::new();
     for (pid, proc_) in sys.processes() {
@@ -83,6 +90,30 @@ pub fn scan() -> Vec<ActiveProcess> {
             }
         } else if cwd_ok {
             cwd
+        } else if let Some(file) = (crate::agents::Agent::of_process(&name)
+            == Some(crate::agents::Agent::Claude))
+        .then(|| claude_sessions.get_or_insert_with(super::live::session_cwds))
+        .and_then(|files| files.get(&pid.as_u32()))
+        {
+            // Claude Code's own `sessions/<pid>.json` says this is a session
+            // someone started, even from the home folder (where a new
+            // terminal or an ssh login begins) or with an unreadable cwd.
+            // The file's cwd is the session's; the process's may be an
+            // editor's install dir. A file written before this process
+            // started belongs to a dead session whose pid was reused, and
+            // hook helper sessions in temp stay out.
+            let started_ms = proc_.start_time().saturating_mul(1000);
+            if file
+                .started_at_ms
+                .is_some_and(|t| t.saturating_add(PID_FILE_SLACK_MS) < started_ms)
+            {
+                continue;
+            }
+            let c = file.cwd.clone().or(cwd);
+            if c.as_deref().is_some_and(super::live::is_temp_path) {
+                continue;
+            }
+            c
         } else {
             continue;
         };
