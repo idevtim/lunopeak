@@ -315,14 +315,15 @@ pub fn cache_read_savings_usd(model: &str, cache_read_tokens: u64) -> f64 {
 // ── OpenAI / Codex pricing ─────────────────────────────────────────────
 //
 // OpenAI public list prices in USD per 1M tokens, verified against
-// developers.openai.com/api/docs/models on 2026-07-31. Cached input is the
+// developers.openai.com/api/docs/pricing.md and individual model cards
+// on 2026-12-14 (Standard processing). Cached input is the
 // price for tokens served from the prompt cache (a subset of the total
 // input the API reports). Codex JSONL reports `input_tokens` as the
 // *total* prompt tokens (cached + uncached), so callers must split them
 // before invoking `openai_cost_of`.
 //
-// Not modelled: the >272k-input long-context surcharge (2× input, 1.5×
-// output) that gpt-5.5 and the gpt-5.6 family carry. It is a *per-request*
+// Not modelled: the long-context surcharge (2× input, 1.5× output)
+// on eligible GPT-5 and GPT-6 models. It is a *per-request*
 // tier, and the Codex scanner only ever hands us cumulative session totals
 // (see `scanners::codex`) — a long session crosses 272k of lifetime prompt
 // tokens without any single prompt getting close, so applying the tier here
@@ -413,96 +414,73 @@ const GPT_5_4_NANO: OpenAiPrice = OpenAiPrice {
     output: 1.25,
 };
 
-// gpt-5.3-codex and gpt-5.2-codex share a tier.
-const CODEX_5_3: OpenAiPrice = OpenAiPrice {
-    input: 1.75,
-    cached_input: 0.175,
-    output: 14.0,
-};
-
-const CODEX_MAX_5_1: OpenAiPrice = OpenAiPrice {
-    input: 1.25,
-    cached_input: 0.125,
-    output: 10.0,
-};
-
-const GPT_5: OpenAiPrice = OpenAiPrice {
-    input: 1.25,
-    cached_input: 0.125,
-    output: 10.0,
-};
-
-const GPT_5_MINI: OpenAiPrice = OpenAiPrice {
-    input: 0.25,
-    cached_input: 0.025,
-    output: 2.0,
-};
-
-const GPT_5_NANO: OpenAiPrice = OpenAiPrice {
-    input: 0.05,
-    cached_input: 0.005,
-    output: 0.40,
-};
-
-/// Resolve a model slug to its rate card. `ts_millis` selects between
-/// time-boxed rates (currently the 2026-07-30 Terra / Luna cut); `None`
-/// means "unknown date", which takes the current rates.
-///
-/// Order matters: the codex and pro tiers are matched before the version
-/// families so `gpt-5.1-codex-max` and `gpt-5.5-pro` don't get swallowed,
-/// and each family's mini / nano variants are matched before the bare
-/// version so `gpt-5.4-nano` doesn't land on legacy `gpt-5-nano` rates.
+/// Match complete slug components, allowing provider prefixes, dashed versions,
+/// snapshots and effort suffixes. A date like 2025-05-14 must never select a
+/// model version. More specific variants precede their family defaults.
 fn openai_lookup(model: &str, ts_millis: Option<i64>) -> OpenAiPrice {
-    let m = model.to_ascii_lowercase();
-    let v = |s: &str| m.contains(s);
-    let ver = |dotted: &str, dashed: &str| v(dotted) || v(dashed);
-    // Terra and Luna got cheaper from 2026-07-30 onward; a turn with no
-    // timestamp bills at today's rates rather than guessing backward.
-    // `map_or(true, …)` rather than `is_none_or`: the latter needs Rust 1.82
-    // and this crate declares `rust-version = "1.77"`.
-    #[allow(clippy::unnecessary_map_or)]
-    let cut = ts_millis.map_or(true, |t| t >= GPT_5_6_PRICE_CUT_MS);
+    let slug = model.trim().rsplit('/').next().unwrap_or_default().to_ascii_lowercase();
+    // Estimate API-equivalent cost only. Codex users observed Luna Reserve
+    // (#40939) and a GPT-5.6 Luna reviewer label (#35066) in openai/codex.
+    // Neither internal route has a published rate or guaranteed backend.
+    let slug = match slug.as_str() {
+        "gpt-reserve" | "codex-auto-review" => "gpt-5.6-luna",
+        other => other,
+    };
+    let parts: Vec<_> = slug.split(['-', '.']).collect();
+    let launch = ts_millis.is_some_and(|t| t < GPT_5_6_PRICE_CUT_MS);
+    // Without a published cache discount, use the full input rate.
+    let rate = |input, cached_input, output| OpenAiPrice { input, cached_input, output };
 
-    if v("codex-max") {
-        CODEX_MAX_5_1
-    } else if v("codex") && (ver("5.3", "5-3") || ver("5.2", "5-2")) {
-        CODEX_5_3
-    } else if v("-pro") {
-        GPT_PRO
-    } else if ver("5.6", "5-6") {
-        if v("terra") {
-            if cut {
-                GPT_5_6_TERRA
-            } else {
-                GPT_5_6_TERRA_LAUNCH
-            }
-        } else if v("luna") {
-            if cut {
-                GPT_5_6_LUNA
-            } else {
-                GPT_5_6_LUNA_LAUNCH
-            }
-        } else {
-            // gpt-5.6 and gpt-5.6-sol both bill at the flagship tier.
-            GPT_5_6_SOL
+    match parts.as_slice() {
+        ["gpt", "6", "3" | "2", "astra", ..] => rate(8.0, 0.40, 40.0),
+        ["gpt", "6", "1" | "2", "sol", ..] => rate(2.0, 0.10, 10.0),
+        ["gpt", "6", "1", "terra", ..] => rate(1.0, 0.05, 5.0),
+        ["gpt", "6", "luna", ..] => rate(0.10, 0.01, 0.50),
+        ["gpt", "6", "sol", ..] => rate(2.0, 0.20, 10.0),
+        ["gpt", "6", "astra", ..] => rate(10.0, 1.0, 50.0),
+        ["gpt", "6", "cyber", ..] => rate(20.0, 2.0, 100.0),
+
+        ["gpt", "5", "6", "terra", ..] if launch => GPT_5_6_TERRA_LAUNCH,
+        ["gpt", "5", "6", "luna", ..] if launch => GPT_5_6_LUNA_LAUNCH,
+        ["gpt", "5", "6", "terra", ..] => GPT_5_6_TERRA,
+        ["gpt", "5", "6", "luna", ..] => GPT_5_6_LUNA,
+        ["gpt", "5", "6", ..] => GPT_5_6_SOL,
+        ["gpt", "5", "4" | "5", "pro", ..] => GPT_PRO,
+        ["gpt", "5", "5", ..] | ["chat", "latest", ..] => GPT_5_5,
+        ["gpt", "5", "4", "mini", ..] => GPT_5_4_MINI,
+        ["gpt", "5", "4", "nano", ..] => GPT_5_4_NANO,
+        ["gpt", "5", "4", ..] => GPT_5_4,
+        ["gpt", "5", "2", "pro", ..] => rate(21.0, 21.0, 168.0),
+        ["gpt", "5", "2" | "3", ..] => rate(1.75, 0.175, 14.0),
+        ["gpt", "5", "pro", ..] => rate(15.0, 15.0, 120.0),
+        ["gpt", "5", "1", "codex", "mini", ..] | ["gpt", "5", "mini", ..] => {
+            rate(0.25, 0.025, 2.0)
         }
-    } else if ver("5.5", "5-5") {
-        GPT_5_5
-    } else if ver("5.4", "5-4") {
-        if v("mini") {
-            GPT_5_4_MINI
-        } else if v("nano") {
-            GPT_5_4_NANO
-        } else {
-            GPT_5_4
-        }
-    } else if v("nano") {
-        GPT_5_NANO
-    } else if v("mini") {
-        GPT_5_MINI
-    } else {
-        // Default to GPT-5 pricing for unknown / gpt-5 / gpt-5-codex.
-        GPT_5
+        ["gpt", "5", "nano", ..] => rate(0.05, 0.005, 0.40),
+        ["codex", "mini", ..] => rate(1.50, 0.375, 6.0),
+
+        ["gpt", "4", "5", "preview", ..] => rate(75.0, 37.50, 150.0),
+        ["gpt", "4", "1", "mini", ..] => rate(0.40, 0.10, 1.60),
+        ["gpt", "4", "1", "nano", ..] => rate(0.10, 0.025, 0.40),
+        ["gpt", "4", "1", ..] => rate(2.0, 0.50, 8.0),
+        ["gpt", "4o", "mini", ..] => rate(0.15, 0.075, 0.60),
+        ["gpt", "4o", ..] => rate(2.50, 1.25, 10.0),
+        ["chatgpt", "4o", "latest", ..] => rate(5.0, 5.0, 15.0),
+        ["gpt", "4", "turbo", ..] => rate(10.0, 10.0, 30.0),
+        ["gpt", "4", ..] => rate(30.0, 30.0, 60.0),
+        ["gpt", "3", "5", "turbo", ..] => rate(0.50, 0.50, 1.50),
+
+        ["o4", "mini", "deep", "research", ..] => rate(2.0, 0.50, 8.0),
+        ["o4", "mini", ..] => rate(1.10, 0.275, 4.40),
+        ["o3", "deep", "research", ..] => rate(10.0, 2.50, 40.0),
+        ["o3", "pro", ..] => rate(20.0, 20.0, 80.0),
+        ["o1" | "o3", "mini", ..] => rate(1.10, 0.55, 4.40),
+        ["o3", ..] => rate(2.0, 0.50, 8.0),
+        ["o1", "pro", ..] => rate(150.0, 150.0, 600.0),
+        ["o1", ..] => rate(15.0, 7.50, 60.0),
+
+        // GPT-5, GPT-5.1 (including Codex Max) and the unknown-model fallback.
+        _ => rate(1.25, 0.125, 10.0),
     }
 }
 
@@ -1099,6 +1077,56 @@ mod tests {
             cost_of("claude-haiku-5-5", &usage(0, 0, 0, 1_000_000, 1_000_000), None),
             1.0,
         );
+    }
+
+    #[test]
+    fn codex_internal_routes_follow_luna_estimates() {
+        let tokens = usage(1_000_000, 1_000_000, 1_000_000, 0, 0);
+        for model in ["gpt-reserve", "openai/codex-auto-review"] {
+            approx(openai_cost_of(model, &tokens, None), 1.42);
+            let before = Some(GPT_5_6_PRICE_CUT_MS - 1);
+            approx(openai_cost_of(model, &tokens, before), 7.10);
+        }
+    }
+
+    #[test]
+    fn openai_standard_rates() {
+        for (model, input, cached, output) in [
+            ("gpt-6.3-astra", 8.0, 0.40, 40.0),
+            ("openai/GPT-6-2-Astra-high", 8.0, 0.40, 40.0),
+            ("gpt-6.2-sol", 2.0, 0.10, 10.0),
+            ("gpt-6.1-sol", 2.0, 0.10, 10.0),
+            ("gpt-6.1-terra", 1.0, 0.05, 5.0),
+            ("gpt-6-sol", 2.0, 0.20, 10.0),
+            ("gpt-6-astra", 10.0, 1.0, 50.0),
+            ("gpt-6-luna", 0.10, 0.01, 0.50),
+            ("gpt-6-cyber", 20.0, 2.0, 100.0),
+            ("chat-latest", 5.0, 0.50, 30.0),
+            ("gpt-5.3-chat-latest", 1.75, 0.175, 14.0),
+            ("gpt-5.2", 1.75, 0.175, 14.0),
+            ("gpt-5.2-pro", 21.0, 21.0, 168.0),
+            ("gpt-5-pro", 15.0, 15.0, 120.0),
+            ("gpt-5.1-codex-mini", 0.25, 0.025, 2.0),
+            ("codex-mini-latest", 1.50, 0.375, 6.0),
+            ("gpt-4.1-2025-04-14", 2.0, 0.50, 8.0),
+            ("gpt-4.1-mini", 0.40, 0.10, 1.60),
+            ("gpt-4.1-nano", 0.10, 0.025, 0.40),
+            ("gpt-4o", 2.50, 1.25, 10.0),
+            ("gpt-4o-mini", 0.15, 0.075, 0.60),
+            ("chatgpt-4o-latest", 5.0, 5.0, 15.0),
+            ("o4-mini", 1.10, 0.275, 4.40),
+            ("o4-mini-deep-research", 2.0, 0.50, 8.0),
+            ("o3-deep-research", 10.0, 2.50, 40.0),
+            ("o3-mini", 1.10, 0.55, 4.40),
+            ("o3-pro", 20.0, 20.0, 80.0),
+            ("o3", 2.0, 0.50, 8.0),
+            ("o1", 15.0, 7.50, 60.0),
+            ("o1-pro", 150.0, 150.0, 600.0),
+            ("unknown-2025-5-1", 1.25, 0.125, 10.0),
+        ] {
+            let p = openai_lookup(model, None);
+            assert_eq!((p.input, p.cached_input, p.output), (input, cached, output), "{model}");
+        }
     }
 
     #[test]
