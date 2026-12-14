@@ -565,6 +565,10 @@ function ProjectsCard({ c, onOpenRepo }: { c: CostBreakdown; onOpenRepo?: (repo:
 }
 
 function ModelsCard({ byModel }: { byModel: ModelUsage[] }) {
+  // Match the two internal routes in pricing.rs, including rows grouped under "others".
+  const lunaEstimates = byModel
+    .filter((m) => m.agent === "codex" && /(?:^|\/)(gpt-reserve|codex-auto-review)$/i.test(m.model.trim()))
+    .map((m) => modelName(m.model));
   const top = byModel.slice(0, MODEL_ROWS);
   const rest = byModel.slice(MODEL_ROWS);
   const restUsd = sum(rest.map((m) => m.costUsd));
@@ -597,6 +601,12 @@ function ModelsCard({ byModel }: { byModel: ModelUsage[] }) {
             barClassName="bg-zinc-400"
             value={formatUsd(restUsd)}
           />
+        )}
+        {lunaEstimates.length > 0 && (
+          <p className="mt-1 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
+            Estimates for {new Intl.ListFormat("en").format(lunaEstimates)} use GPT-5.6 Luna prices.
+            OpenAI doesn’t publish separate rates for these Codex features.
+          </p>
         )}
         <CacheSavingsNote byModel={byModel} />
       </div>

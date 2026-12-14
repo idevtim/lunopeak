@@ -466,7 +466,10 @@ fn openai_lookup(model: &str, ts_millis: Option<i64>) -> OpenAiPrice {
         ["gpt", "4o", "mini", ..] => rate(0.15, 0.075, 0.60),
         ["gpt", "4o", ..] => rate(2.50, 1.25, 10.0),
         ["chatgpt", "4o", "latest", ..] => rate(5.0, 5.0, 15.0),
-        ["gpt", "4", "turbo", ..] => rate(10.0, 10.0, 30.0),
+        // The preview snapshots predate the "turbo" slug.
+        ["gpt", "4", "turbo", ..]
+        | ["gpt", "4", "0125" | "1106" | "vision", "preview", ..]
+        | ["gpt", "4", "1106", "vision", "preview", ..] => rate(10.0, 10.0, 30.0),
         ["gpt", "4", ..] => rate(30.0, 30.0, 60.0),
         ["gpt", "3", "5", "turbo", ..] => rate(0.50, 0.50, 1.50),
 
@@ -1108,6 +1111,12 @@ mod tests {
             ("gpt-5-pro", 15.0, 15.0, 120.0),
             ("gpt-5.1-codex-mini", 0.25, 0.025, 2.0),
             ("codex-mini-latest", 1.50, 0.375, 6.0),
+            ("gpt-4-0125-preview", 10.0, 10.0, 30.0),
+            ("openai/gpt-4-1106-preview", 10.0, 10.0, 30.0),
+            ("gpt-4-1106-vision-preview", 10.0, 10.0, 30.0),
+            ("gpt-4-vision-preview", 10.0, 10.0, 30.0),
+            ("gpt-4-turbo-preview", 10.0, 10.0, 30.0),
+            ("gpt-4-0613", 30.0, 30.0, 60.0),
             ("gpt-4.1-2025-04-14", 2.0, 0.50, 8.0),
             ("gpt-4.1-mini", 0.40, 0.10, 1.60),
             ("gpt-4.1-nano", 0.10, 0.025, 0.40),
