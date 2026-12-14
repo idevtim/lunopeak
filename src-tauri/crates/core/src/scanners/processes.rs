@@ -1,3 +1,5 @@
+use crate::agents::Agent;
+use crate::feeds::Sources;
 use crate::models::ActiveProcess;
 use crate::process_ext::NoWindow;
 use std::fs::File;
@@ -37,7 +39,33 @@ const WINDOWS_SYSTEM_PREFIXES: &[&str] = &[
     "c:\\programdata",
 ];
 
+/// `startedAt` in a Claude session file comes after its process starts; the
+/// process start time is whole seconds, so allow for rounding.
+const PID_FILE_SLACK_MS: u64 = 5_000;
+
+/// Recover a home-folder session only when Claude's record belongs to this
+/// process. Missing timestamps cannot rule out a recycled pid.
+fn claude_session_cwd(
+    pid: u32,
+    started_secs: u64,
+    file: &serde_json::Value,
+) -> Option<String> {
+    if file.get("pid")?.as_u64()? != u64::from(pid)
+        || file.get("sessionId")?.as_str()?.is_empty()
+        || file.get("startedAt")?.as_u64()?.saturating_add(PID_FILE_SLACK_MS)
+            < started_secs.saturating_mul(1000)
+    {
+        return None;
+    }
+    let cwd = file.get("cwd")?.as_str()?;
+    (!cwd.is_empty() && !super::live::is_temp_path(cwd)).then(|| cwd.to_owned())
+}
+
 pub fn scan() -> Vec<ActiveProcess> {
+    scan_for(&Sources::ALL)
+}
+
+pub(crate) fn scan_for(src: &Sources) -> Vec<ActiveProcess> {
     let mut sys = System::new_with_specifics(
         RefreshKind::new().with_processes(ProcessRefreshKind::everything()),
     );
@@ -67,6 +95,11 @@ pub fn scan() -> Vec<ActiveProcess> {
         let Some(name) = match_target(proc_) else {
             continue;
         };
+        // Gate before either agent can read session files to recover a cwd.
+        let agent = Agent::of_process(&name);
+        if agent.is_some_and(|a| !src.on(a)) {
+            continue;
+        }
         let cwd = proc_.cwd().map(|p| p.to_string_lossy().into_owned());
         let cwd_ok = is_project_cwd(cwd.as_deref(), home.as_deref());
         let final_cwd = if is_codex_name(&name) {
@@ -83,13 +116,21 @@ pub fn scan() -> Vec<ActiveProcess> {
             }
         } else if cwd_ok {
             cwd
+        } else if agent == Some(Agent::Claude) {
+            let id = pid.as_u32();
+            let Some(dir) = super::live::session_file(id)
+                .and_then(|file| claude_session_cwd(id, proc_.start_time(), &file))
+            else {
+                continue;
+            };
+            Some(dir)
         } else {
             continue;
         };
         out.push(ActiveProcess {
             host: None,
             pid: pid.as_u32(),
-            agent: crate::agents::Agent::of_process(&name).map(|a| a.id().to_string()),
+            agent: agent.map(|a| a.id().to_string()),
             name,
             cwd: final_cwd,
             runtime_sec: proc_.run_time(),
@@ -843,6 +884,31 @@ pub fn git_pull(path: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn home_fallback_requires_a_current_claude_session() {
+        use serde_json::json;
+        let mut file = json!({
+            "pid": 42, "sessionId": "abc", "cwd": "/Users/me", "startedAt": 100_000
+        });
+        assert_eq!(claude_session_cwd(42, 100, &file).as_deref(), Some("/Users/me"));
+        assert_eq!(claude_session_cwd(43, 100, &file), None);
+        assert_eq!(claude_session_cwd(42, 105, &file).as_deref(), Some("/Users/me"));
+        assert_eq!(claude_session_cwd(42, 106, &file), None);
+        file["startedAt"] = json!("invalid");
+        assert_eq!(claude_session_cwd(42, 100, &file), None);
+        file.as_object_mut().unwrap().remove("startedAt");
+        assert_eq!(claude_session_cwd(42, 100, &file), None);
+    }
+
+    #[test]
+    fn home_fallback_skips_temp_helpers() {
+        let file = serde_json::json!({
+            "pid": 42, "sessionId": "helper", "startedAt": 100_000,
+            "cwd": std::env::temp_dir().join("hook")
+        });
+        assert_eq!(claude_session_cwd(42, 100, &file), None);
+    }
 
     #[test]
     fn app_data_and_caches_are_not_projects() {

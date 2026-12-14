@@ -124,7 +124,7 @@ pub fn live_contexts(src: &Sources) -> Vec<LiveContext> {
             out.extend(scanners::live::contexts());
             continue;
         }
-        let procs = procs.get_or_insert_with(scanners::processes::scan);
+        let procs = procs.get_or_insert_with(|| scanners::processes::scan_for(src));
         match agent {
             Agent::Claude => {}
             Agent::Codex => out.extend(scanners::live_codex::contexts(procs)),
@@ -144,9 +144,7 @@ pub fn live_contexts(src: &Sources) -> Vec<LiveContext> {
 /// Running agent processes, minus providers the user switched off so the
 /// Live view doesn't surface a PID for a source that's gated everywhere else.
 pub fn active_processes(src: &Sources) -> Vec<ActiveProcess> {
-    let mut procs = scanners::processes::scan();
-    procs.retain(|p| process_agent(p).is_none_or(|a| src.on(a)));
-    procs
+    scanners::processes::scan_for(src)
 }
 
 /// The agent a process row belongs to: its `agent` field, or for rows from
