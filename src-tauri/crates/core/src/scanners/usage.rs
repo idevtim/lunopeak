@@ -6,7 +6,7 @@
 //!   message timestamps in ~/.claude/projects/**/*.jsonl, subagent
 //!   transcripts included. We skip files whose mtime is older than 7 days —
 //!   they cannot contribute.
-//! - **Codex**: live primary (5h) and secondary (weekly) `used_percent` +
+//! - **Codex**: live session and/or weekly `used_percent` +
 //!   reset from ChatGPT's backend (`codex_web`), falling back to the last
 //!   `rate_limits` block Codex wrote locally — `logs_2.sqlite` on older
 //!   builds, else the most recent rollout.
@@ -1597,18 +1597,30 @@ fn codex_provider(
     secondary: Option<CodexWindow>,
 ) -> ProviderUsage {
     let now_sec = Utc::now().timestamp();
+    // Weekly-only plans can put the seven-day limit in the primary slot.
+    // Older logs without durations retain the usual primary/secondary order.
+    let (session, weekly) = match (primary, secondary) {
+        (Some(w), None) if w.window_seconds == Some((SEVEN_DAYS_MS / 1000) as u32) => {
+            (None, Some(w))
+        }
+        windows => windows,
+    };
     let window = |w: Option<CodexWindow>, default_ms: i64| {
         let window_seconds = w
             .as_ref()
             .and_then(|w| w.window_seconds)
             .unwrap_or((default_ms / 1000) as u32);
-        let fresh = w.filter(|w| w.resets_at.map_or(true, |t| t > now_sec));
+        let (used_percent, resets_at) = match w {
+            None => (None, None),
+            Some(w) if w.resets_at.is_some_and(|t| t <= now_sec) => (Some(0.0), None),
+            Some(w) => (Some(w.used_percent), w.resets_at),
+        };
         UsageWindow {
-            used_percent: Some(fresh.as_ref().map_or(0.0, |w| w.used_percent)),
+            used_percent,
             tokens: 0,
             cost_usd: 0.0,
             message_count: 0,
-            resets_at: fresh.and_then(|w| w.resets_at),
+            resets_at,
             window_seconds,
             unlimited: false,
             label: None,
@@ -1617,8 +1629,8 @@ fn codex_provider(
     ProviderUsage {
         provider: "codex".into(),
         plan,
-        five_hour: window(primary, FIVE_HOURS_MS),
-        weekly: window(secondary, SEVEN_DAYS_MS),
+        five_hour: window(session, FIVE_HOURS_MS),
+        weekly: window(weekly, SEVEN_DAYS_MS),
         notice: None,
         model_limits: Vec::new(),
     }
@@ -2252,11 +2264,33 @@ mod tests {
     }
 
     #[test]
+    fn codex_weekly_only_primary_keeps_its_percent_and_reset() {
+        let reset = Utc::now().timestamp() + 600;
+        let weekly = CodexWindow {
+            window_seconds: Some(604_800),
+            ..codex_window(1.0, Some(reset))
+        };
+        let p = codex_provider(Some("prolite".into()), Some(weekly), None);
+        assert_eq!(p.five_hour.used_percent, None);
+        assert_eq!(p.five_hour.resets_at, None);
+        assert_eq!(p.weekly.used_percent, Some(1.0));
+        assert_eq!(p.weekly.resets_at, Some(reset));
+        assert_eq!(p.weekly.window_seconds, 604_800);
+    }
+
+    #[test]
+    fn codex_session_only_does_not_invent_a_weekly_limit() {
+        let p = codex_provider(None, Some(codex_window(0.0, None)), None);
+        assert_eq!(p.five_hour.used_percent, Some(0.0));
+        assert_eq!(p.weekly.used_percent, None);
+    }
+
+    #[test]
     fn codex_without_windows_falls_back_to_default_lengths() {
         let p = codex_provider(None, None, None);
         assert_eq!(p.five_hour.window_seconds, 5 * 60 * 60);
         assert_eq!(p.weekly.window_seconds, 7 * 24 * 60 * 60);
-        assert_eq!(p.weekly.used_percent, Some(0.0));
+        assert_eq!(p.weekly.used_percent, None);
     }
 
     const NOW: i64 = 1_800_000_000;

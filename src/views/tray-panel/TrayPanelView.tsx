@@ -665,6 +665,7 @@ function ProviderRow({ usage }: { usage: ProviderUsage }) {
 
 function ProviderCard({ usage, onCollapse }: { usage: ProviderUsage; onCollapse?: () => void }) {
   const name = providerLabel(usage.provider);
+  const showSession = usage.provider !== "codex" || hasData(usage.fiveHour);
   const status = providerStatus(usage);
   const secondary = providerAccentSecondary(usage.provider);
   // Per-model weekly limits (Claude's Fable) sit behind a chevron to keep the
@@ -730,13 +731,15 @@ function ProviderCard({ usage, onCollapse }: { usage: ProviderUsage; onCollapse?
           </button>
         )}
       </div>
-      <div className="grid grid-cols-2 gap-3.5">
-        <Meter
-          label={usage.fiveHour.label ?? "This session"}
-          usage={usage.fiveHour}
-          accent={providerAccent(usage.provider)}
-          tooltip={windowTooltip(usage.fiveHour, name) ?? `Rolling 5-hour window tied to your ${name} plan's session limit.`}
-        />
+      <div className={cn("grid gap-3.5", showSession && "grid-cols-2")}>
+        {showSession && (
+          <Meter
+            label={usage.fiveHour.label ?? "This session"}
+            usage={usage.fiveHour}
+            accent={providerAccent(usage.provider)}
+            tooltip={windowTooltip(usage.fiveHour, name) ?? `Rolling 5-hour window tied to your ${name} plan's session limit.`}
+          />
+        )}
         {hasData(usage.weekly) && (
           <Meter
             label={usage.weekly.label ?? "This week"}
