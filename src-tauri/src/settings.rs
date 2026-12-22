@@ -1,5 +1,6 @@
 use crate::models::{ApiKeys, Settings};
 use anyhow::{Context, Result};
+use lunopeak_core::node_wire::replace_file;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
 
@@ -22,9 +23,17 @@ pub fn ensure_config_dir(app: &AppHandle) -> Result<()> {
     Ok(())
 }
 
+/// When `settings.json` last changed on disk. The window and the menu-bar
+/// agent are separate processes that both write it, so a cached copy is only
+/// good while this stays the same.
+pub fn modified(app: &AppHandle) -> Option<std::time::SystemTime> {
+    std::fs::metadata(config_dir(app).ok()?.join(SETTINGS_FILE)).ok()?.modified().ok()
+}
+
 pub fn load(app: &AppHandle) -> Result<Settings> {
     let path = config_dir(app)?.join(SETTINGS_FILE);
     let fresh_install = !path.exists();
+    let mut unreadable = false;
     let mut settings: Settings = if fresh_install {
         let mut s = Settings::default();
         // Sentinel for the frontend's one-time Ollama probe. Cleared after
@@ -33,7 +42,28 @@ pub fn load(app: &AppHandle) -> Result<Settings> {
         s
     } else {
         let raw = std::fs::read_to_string(&path)?;
-        serde_json::from_str(&raw).unwrap_or_default()
+        serde_json::from_str(&raw).unwrap_or_else(|err| {
+            // Run on defaults, but keep the user's file: a copy goes beside
+            // it in case a later save from Settings replaces it.
+            unreadable = true;
+            let bad = path.with_extension("json.bad");
+            let copy = without_api_keys(&raw);
+            if std::fs::read_to_string(&bad).ok().as_deref() != Some(copy.as_str()) {
+                // Not the message itself: serde quotes the value it choked on.
+                crate::elog!(
+                    error,
+                    "settings",
+                    "couldn't read settings.json: {:?} error at line {} column {}",
+                    err.classify(),
+                    err.line(),
+                    err.column()
+                );
+                if let Err(err) = write_private(&bad, copy.as_bytes()) {
+                    crate::elog!(error, "settings", "couldn't keep a copy of settings.json: {err}");
+                }
+            }
+            Settings::default()
+        })
     };
 
     // Migrate any keys that older builds wrote into settings.json: move them
@@ -73,14 +103,14 @@ pub fn load(app: &AppHandle) -> Result<Settings> {
         settings.api_keys = read_api_keys();
     }
 
-    if migrated {
+    if migrated && !unreadable {
         ensure_config_dir(app)?;
         let mut sanitized = settings.clone();
         if !agent {
             sanitized.api_keys = ApiKeys::default();
         }
         let raw = serde_json::to_string_pretty(&sanitized)?;
-        std::fs::write(&path, raw)?;
+        replace_file(&path, raw.as_bytes())?;
     }
 
     Ok(settings)
@@ -107,7 +137,7 @@ pub fn save(app: &AppHandle, settings: &Settings) -> Result<()> {
         let mut out = settings.clone();
         out.api_keys = on_disk;
         let raw = serde_json::to_string_pretty(&out)?;
-        std::fs::write(&path, raw)?;
+        replace_file(&path, raw.as_bytes())?;
         return Ok(());
     }
     write_keychain_value("anthropic", settings.api_keys.anthropic.as_deref())?;
@@ -118,8 +148,36 @@ pub fn save(app: &AppHandle, settings: &Settings) -> Result<()> {
     let mut sanitized = settings.clone();
     sanitized.api_keys = ApiKeys::default();
     let raw = serde_json::to_string_pretty(&sanitized)?;
-    std::fs::write(&path, raw)?;
+    replace_file(&path, raw.as_bytes())?;
     Ok(())
+}
+
+/// `raw` minus the plaintext API keys that very old builds kept in the file.
+/// Text that isn't JSON at all comes back as it is.
+fn without_api_keys(raw: &str) -> String {
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return raw.to_string();
+    };
+    match value.as_object_mut().and_then(|o| o.remove("apiKeys")) {
+        Some(_) => serde_json::to_string_pretty(&value).unwrap_or_default(),
+        None => raw.to_string(),
+    }
+}
+
+/// Write a file only this user can read. A damaged settings file can't be
+/// searched for keys, so its copy might still hold one.
+fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    // Recreated, because the mode only applies to a new file.
+    let _ = std::fs::remove_file(path);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)?.write_all(bytes)
 }
 
 fn read_api_keys() -> ApiKeys {
@@ -152,4 +210,31 @@ fn write_keychain_value(provider: &str, value: Option<&str>) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{without_api_keys, write_private};
+
+    #[test]
+    fn a_kept_copy_of_settings_holds_no_api_keys() {
+        let copy = without_api_keys(r#"{"theme":42,"apiKeys":{"anthropic":"secret"}}"#);
+        assert!(copy.contains("theme") && !copy.contains("secret"));
+        // Damaged text is kept as it is.
+        assert_eq!(without_api_keys(r#"{"theme":"#), r#"{"theme":"#);
+    }
+
+    #[test]
+    fn a_kept_copy_is_private_even_over_an_older_one() {
+        let path = std::env::temp_dir().join(format!("lunopeak-settings-{}.bad", std::process::id()));
+        std::fs::write(&path, "old").unwrap();
+        write_private(&path, b"new").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        std::fs::remove_file(&path).unwrap();
+    }
 }

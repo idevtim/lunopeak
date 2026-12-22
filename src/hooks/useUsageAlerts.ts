@@ -97,7 +97,10 @@ function checkWindow(
   void notify({
     tone: pct >= 90 ? "error" : "warning",
     title: `${label} usage alert`,
-    body: `${label} ${scope} usage is at ${Math.round(pct)}%.`,
+    // A window that names itself (Copilot's month) isn't the slot's usual one.
+    body: w.label
+      ? `${label}: ${w.label} is at ${Math.round(pct)}%.`
+      : `${label} ${scope} usage is at ${Math.round(pct)}%.`,
   });
 }
 
@@ -119,7 +122,11 @@ export function useUsageAlerts() {
     if (threshold <= 0 || threshold > 100) return;
 
     for (const p of providers as ProviderUsage[]) {
-      checkWindow(p.provider, "fiveHour", p.fiveHour, threshold, "5-hour");
+      // Without a reset, Grok Build's slot holds its busiest chat's context
+      // fill, which isn't a plan limit (see `limitWindows`).
+      if (p.provider !== "cursor" || p.fiveHour.resetsAt != null) {
+        checkWindow(p.provider, "fiveHour", p.fiveHour, threshold, "5-hour");
+      }
       checkWindow(p.provider, "weekly", p.weekly, threshold, "weekly");
       for (const l of p.modelLimits ?? []) {
         checkWindow(p.provider, `weekly:${l.model}`, l.window, threshold, `${l.model} weekly`);

@@ -284,7 +284,12 @@ fn read_last_commit_ts(repo: &Path) -> Option<i64> {
     } else {
         head
     };
-    let metadata = std::fs::metadata(target).ok()?;
+    let Ok(metadata) = std::fs::metadata(target) else {
+        // `git gc` packs refs and deletes the loose file until the next commit.
+        let out = git_stdout(repo, &["log", "-1", "--format=%ct"])?;
+        let secs: i64 = String::from_utf8_lossy(&out).trim().parse().ok()?;
+        return Some(secs * 1000);
+    };
     let modified = metadata.modified().ok()?;
     let secs = modified
         .duration_since(std::time::UNIX_EPOCH)
@@ -302,6 +307,26 @@ fn git_stdout(repo: &Path, args: &[&str]) -> Option<Vec<u8>> {
         .output()
     {
         Ok(o) if o.status.success() => Some(o.stdout),
+        _ => None,
+    }
+}
+
+/// Whether git ignores `file` (relative to `repo`), counting every rule git
+/// does: nested and global ignore files, wildcards, negations. A tracked file
+/// is never ignored. `None` when git can't say.
+pub fn is_ignored(repo: &Path, file: &str) -> Option<bool> {
+    let status = Command::new("git")
+        .no_window()
+        .arg("-C")
+        .arg(repo)
+        .args(["check-ignore", "-q", "--", file])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .ok()?;
+    match status.code() {
+        Some(0) => Some(true),
+        Some(1) => Some(false),
         _ => None,
     }
 }
@@ -339,9 +364,17 @@ pub fn read_file_diffs(repo: &Path) -> Vec<FileDiff> {
     // Tracked changes. `--no-renames` keeps one path per section so the
     // numstat rows and the patch sections line up by name.
     // quotePath=false keeps non-ASCII names literal instead of octal-escaped.
+    // The prefixes are pinned because `diff_header_path` needs a/ and b/, and
+    // diff.noprefix / diff.mnemonicPrefix in the user's config change them.
     if let Some(raw) = git_stdout(
         repo,
-        &["-c", "core.quotePath=false", "diff", "HEAD", "--no-renames", "--no-color", "--no-ext-diff"],
+        &[
+            "-c", "core.quotePath=false",
+            "-c", "diff.noprefix=false",
+            "-c", "diff.mnemonicPrefix=false",
+            "diff", "HEAD", "--no-renames", "--no-color", "--no-ext-diff",
+            "--src-prefix=a/", "--dst-prefix=b/",
+        ],
     ) {
         let text = String::from_utf8_lossy(&raw);
         for section in text.split("\ndiff --git ").map(|s| s.trim_start_matches("diff --git ")) {
@@ -520,7 +553,39 @@ pub fn read_branches(repo: &Path) -> Vec<BranchInfo> {
 
 #[cfg(test)]
 mod tests {
-    use super::{diff_header_path, scan_roots};
+    use super::{diff_header_path, is_ignored, read_file_diffs, read_last_commit_ts, scan_roots};
+
+    #[test]
+    fn reads_a_repo_whatever_its_config_and_packing() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        let git = |args: &[&str]| {
+            let ok = std::process::Command::new("git").arg("-C").arg(repo).args(args).output().unwrap();
+            assert!(ok.status.success(), "{args:?}: {}", String::from_utf8_lossy(&ok.stderr));
+        };
+        git(&["init", "-q"]);
+        for (k, v) in [("user.name", "t"), ("user.email", "t@example.com"), ("commit.gpgsign", "false")] {
+            git(&["config", k, v]);
+        }
+        std::fs::write(repo.join("f.txt"), "one\n").unwrap();
+        std::fs::write(repo.join(".gitignore"), ".env*\n!.env.test\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "x"]);
+
+        assert_eq!(is_ignored(repo, ".env"), Some(true));
+        assert_eq!(is_ignored(repo, ".env.test"), Some(false));
+
+        std::fs::write(repo.join("f.txt"), "two\n").unwrap();
+        for key in ["diff.noprefix", "diff.mnemonicPrefix"] {
+            git(&["config", key, "true"]);
+            let diffs = read_file_diffs(repo);
+            assert_eq!(diffs.iter().map(|d| d.path.as_str()).collect::<Vec<_>>(), ["f.txt"], "{key}");
+            git(&["config", "--unset", key]);
+        }
+
+        git(&["pack-refs", "--all"]);
+        assert!(read_last_commit_ts(repo).is_some_and(|t| t > 1_700_000_000_000));
+    }
 
     #[test]
     fn excluded_folders_are_skipped() {

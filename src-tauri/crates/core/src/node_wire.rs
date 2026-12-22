@@ -200,7 +200,11 @@ fn read_machine_id(path: &Path) -> std::io::Result<(String, Option<String>)> {
 /// Write `bytes` to `path` through a temp file and a rename, so a reader in
 /// another process never sees half of it.
 pub fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+    // Numbered as well: two threads sharing a temp file would rename it out
+    // from under each other.
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = path.with_extension(format!("{}-{n}.tmp", std::process::id()));
     std::fs::write(&tmp, bytes)?;
     std::fs::rename(&tmp, path).inspect_err(|_| {
         let _ = std::fs::remove_file(&tmp);
@@ -514,6 +518,26 @@ pub fn live_fingerprint(data: &LiveData) -> Vec<u8> {
 mod tests {
     use super::*;
     use crate::models::{ActiveProcess, LiveEvent, LiveTodo, SessionLiveState, TokenUsage};
+
+    #[test]
+    fn simultaneous_writes_all_succeed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::thread::scope(|scope| {
+            for body in [vec![b'a'; 4000], vec![b'b'; 4000]] {
+                let path = &path;
+                scope.spawn(move || {
+                    for _ in 0..300 {
+                        super::replace_file(path, &body).unwrap();
+                    }
+                });
+            }
+        });
+        let end = std::fs::read(&path).unwrap();
+        assert!(end.len() == 4000 && end.iter().all(|b| *b == end[0]));
+        // No temp files left behind.
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
 
     #[test]
     fn cleans_display_names() {

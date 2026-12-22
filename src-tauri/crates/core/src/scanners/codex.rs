@@ -172,6 +172,11 @@ fn parse_rollout(path: &Path) -> Option<Session> {
     let mut total_cached_input: u64 = 0;
     let mut total_output: u64 = 0;
     let mut messages: u32 = 0;
+    // Some subagent rollouts open by replaying a sibling's final token_count
+    // and keep counting from it. What stands before their first task is that
+    // sibling's spend, already billed from its own rollout.
+    let mut subagent = false;
+    let mut inherited: Option<(u64, u64, u64)> = None;
 
     for line in reader.lines().map_while(Result::ok) {
         if line.is_empty() {
@@ -196,6 +201,7 @@ fn parse_rollout(path: &Path) -> Option<Session> {
         match kind {
             "session_meta" => {
                 if let Some(p) = payload {
+                    subagent |= p.get("subagent_history_start_ordinal").is_some();
                     if session_id.is_none() {
                         session_id = p.get("id").and_then(|v| v.as_str()).map(str::to_string);
                     }
@@ -217,7 +223,12 @@ fn parse_rollout(path: &Path) -> Option<Session> {
             }
             "event_msg" => {
                 let Some(p) = payload else { continue };
-                if p.get("type").and_then(|v| v.as_str()) != Some("token_count") {
+                let event = p.get("type").and_then(|v| v.as_str());
+                if event == Some("task_started") && subagent && inherited.is_none() {
+                    inherited = Some((total_input, total_cached_input, total_output));
+                    messages = 0;
+                }
+                if event != Some("token_count") {
                     continue;
                 }
                 let Some(info) = p.get("info").filter(|v| !v.is_null()) else {
@@ -252,6 +263,12 @@ fn parse_rollout(path: &Path) -> Option<Session> {
             .file_stem()
             .map(|s| s.to_string_lossy().to_string())
     })?;
+
+    if let Some((input, cached, output)) = inherited {
+        total_input = total_input.saturating_sub(input);
+        total_cached_input = total_cached_input.saturating_sub(cached);
+        total_output = total_output.saturating_sub(output);
+    }
 
     // Codex reports input_tokens as the full prompt size, with cached_input
     // a subset. Split into uncached vs cached so pricing applies the right
@@ -376,6 +393,32 @@ mod tests {
         assert_eq!((b.usage.input, b.usage.cache_read, b.usage.output), (600, 400, 50));
         assert_eq!(a.usage.input, b.usage.input);
         assert_eq!(a.message_count, b.message_count);
+    }
+
+    #[test]
+    fn subagent_rollout_leaves_out_inherited_totals() {
+        let count = |input: u64, cached: u64, output: u64| {
+            format!(
+                r#"{{"type":"event_msg","payload":{{"type":"token_count","info":{{"total_token_usage":{{"input_tokens":{input},"cached_input_tokens":{cached},"output_tokens":{output}}}}}}}}}"#
+            )
+        };
+        let started = r#"{"type":"event_msg","payload":{"type":"task_started"}}"#;
+        let dir = tempfile::tempdir().unwrap();
+        let parse = |meta: &str, lines: &[&str]| {
+            let path = dir.path().join("rollout-s.jsonl");
+            std::fs::write(&path, format!("{meta}\n{}\n", lines.join("\n"))).unwrap();
+            let s = parse_rollout(&path).unwrap();
+            (s.usage.input, s.usage.cache_read, s.usage.output, s.message_count)
+        };
+        let sub = r#"{"type":"session_meta","payload":{"id":"s","subagent_history_start_ordinal":3}}"#;
+        let main = r#"{"type":"session_meta","payload":{"id":"s"}}"#;
+        let (old, new) = (count(1000, 400, 50), count(1500, 600, 80));
+
+        assert_eq!(parse(sub, &[&old, started, &new, started]), (300, 200, 30, 1));
+        // A subagent that starts from zero keeps everything.
+        assert_eq!(parse(sub, &[started, &old, started, &new]), (900, 600, 80, 2));
+        // Outside subagents, earlier totals are the session's own.
+        assert_eq!(parse(main, &[&old, started, &new]), (900, 600, 80, 2));
     }
 
     #[test]

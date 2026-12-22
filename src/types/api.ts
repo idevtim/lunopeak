@@ -274,7 +274,7 @@ export interface MachineCost {
   host: string | null;
   totalUsd: number;
   sessions: number;
-  /** Last 30 local calendar days, oldest → newest. */
+  /** Last 31 local calendar days, oldest → newest. */
   byDay: number[];
 }
 
@@ -389,7 +389,7 @@ export interface ModelUsage {
   /**
    * USD saved by this model's discounted cache-read rate versus the standard
    * 0.1x rate for its tier. Zero unless the model carries such a discount —
-   * today Fable 5.1 / 5.2, Mythos 5.1 / 5.2 and Opus 5.5 do.
+   * today Fable 5.1 / 5.2, Mythos 5.1 / 5.2, Opus 5.5 / 5.6 and Sonnet 5.5 / 5.6 do.
    */
   cacheReadSavingsUsd: number;
 }
@@ -487,6 +487,7 @@ export interface CostBreakdown {
   totalMessages: number;
   byModel: ModelUsage[];
   byRepo: RepoCost[];
+  /** Last 31 local calendar days, oldest → newest, so the month to date is whole. */
   byDay: number[];
 }
 

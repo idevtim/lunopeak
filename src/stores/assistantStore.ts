@@ -20,7 +20,10 @@ interface AssistantState {
   isThinking: boolean;
   error: string | null;
 
-  setMessages: (messages: ChatMessage[]) => void;
+  /** Save a chat's messages. Does nothing if that chat has been deleted. */
+  setMessages: (id: string, messages: ChatMessage[]) => void;
+  /** The open chat's id, starting a chat if there's none. */
+  ensureConversation: () => string;
   newConversation: () => string;
   selectConversation: (id: string) => void;
   deleteConversation: (id: string) => void;
@@ -77,19 +80,15 @@ export const useAssistantStore = create<AssistantState>()(
       isThinking: false,
       error: null,
 
-      setMessages: (messages) =>
+      ensureConversation: () => {
+        const { conversations, currentId, newConversation } = get();
+        return currentId && conversations.some((c) => c.id === currentId) ? currentId : newConversation();
+      },
+
+      setMessages: (id, messages) =>
         set((s) => {
           const now = Date.now();
-          let conversations = s.conversations;
-          let id = s.currentId;
-
-          if (!id || !conversations.some((c) => c.id === id)) {
-            const fresh = makeConversation();
-            id = fresh.id;
-            conversations = [fresh, ...conversations];
-          }
-
-          conversations = conversations.map((c) => {
+          const conversations = s.conversations.map((c) => {
             if (c.id !== id) return c;
             // Set a placeholder title from the first user message only on the
             // very first send (when title is still "New chat"). Subsequent
@@ -108,7 +107,7 @@ export const useAssistantStore = create<AssistantState>()(
             };
           });
 
-          return { conversations, currentId: id };
+          return { conversations };
         }),
 
       newConversation: () => {

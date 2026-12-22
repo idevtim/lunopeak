@@ -124,9 +124,10 @@ That token is **read, never refreshed**: refresh tokens rotate, and spending one
 
 ## Cost model
 
-`src-tauri/crates/core/src/pricing.rs` holds the per-model rate tables; `cost_of(model, usage, ts_millis)` prices a single assistant turn. Two wrinkles:
+`src-tauri/crates/core/src/pricing.rs` holds the per-model rate tables; `cost_of(model, usage, ts_millis)` prices a single assistant turn. Three wrinkles:
 
 - **Haiku 5.5 is priced by prompt length** — the first Claude model where the rate depends on request size. Past `HAIKU_5_5_LONG_THRESHOLD` (100K) the whole turn bills at the long-prompt tier, and "prompt length" is the entire input side: fresh input + cache reads + cache writes.
+- **Fast mode bills double.** Claude Code records `usage.speed` per response; `cost_at_speed` doubles every bucket of a `"fast"` turn on the models with a published fast price (Opus 5 and later, Fable / Mythos 5.2).
 - **Cache writes split by TTL.** `usage.cache_creation` is the 5m+1h total, so the 1h portion is subtracted out and each half bills at its own rate.
 
 `ts_millis` is threaded through from the scanners even though no Anthropic rate is time-boxed today (Sonnet 5's introductory price became its permanent one), so a future dated change slots into `cost_of` without touching callers.

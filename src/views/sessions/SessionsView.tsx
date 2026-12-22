@@ -91,7 +91,7 @@ export function SessionsView() {
       (s) =>
         s.firstPrompt?.toLowerCase().includes(q) ||
         s.projectName?.toLowerCase().includes(q) ||
-        s.host?.includes(q) ||
+        s.host?.toLowerCase().includes(q) ||
         s.branch?.toLowerCase().includes(q),
     );
   }, [inRange, search]);
@@ -257,6 +257,7 @@ function Lead({ sessions, all, range }: { sessions: Session[]; all: Session[]; r
   // and only Claude Code's transcripts replay.
   const hint = all.some(canReplay) ? " Click one to replay it." : "";
   if (range === "all") {
+    if (all.length === 0) return <b>{plural(0, "session")}</b>;
     const first = Math.min(...all.map((s) => s.startTs));
     const since = new Date(first).toLocaleDateString(undefined, {
       month: "short",

@@ -78,7 +78,7 @@ function Body({ detail, back }: { detail: RepoCostDetail; back: React.ReactNode 
   const { totals } = detail;
 
   // Share of all-project spend over the same trailing 30 days.
-  const all30 = (costs.data?.byDay ?? []).reduce((a, b) => a + b, 0);
+  const all30 = (costs.data?.byDay ?? []).slice(-30).reduce((a, b) => a + b, 0);
   const share = all30 > 0 && totals.costUsd > 0 ? shareOf(totals.costUsd, all30) : "";
 
   const dayData: BarDatum[] = detail.byDay.map((b) => ({

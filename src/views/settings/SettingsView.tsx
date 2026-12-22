@@ -28,7 +28,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { api } from "@/lib/tauri";
-import { queries } from "@/lib/queries";
+import { dropRepoQueries, queries } from "@/lib/queries";
 import {
   DEFAULT_MODEL_FOR,
   KEY_PLACEHOLDERS,
@@ -44,6 +44,7 @@ import {
 } from "@/lib/providers/ollama";
 import { useDelayedLoading } from "@/hooks/useDelayedLoading";
 import { useInstalledAgents } from "@/hooks/useInstalledAgents";
+import { useNumberDraft } from "@/hooks/useNumberDraft";
 import { trayNoun, usePlatform, type Platform } from "@/hooks/usePlatform";
 import { Page, PageHeader } from "@/components/ui/Page";
 import { Bone, ErrorState, PageLoading } from "@/components/ui/PageStates";
@@ -219,6 +220,9 @@ export function SettingsView() {
         prevAgents.antigravityLimits !== nextAgents.antigravityLimits;
       // Excluded folders drop sessions and spend the same way.
       const foldersChanged = (ctx?.prev?.excludeDirs ?? []).join("\n") !== next.excludeDirs.join("\n");
+      if (foldersChanged || (ctx?.prev?.scanDirs ?? []).join("\n") !== next.scanDirs.join("\n")) {
+        dropRepoQueries(qc);
+      }
 
       if (agentsChanged || foldersChanged) {
         // Toggling an agent fundamentally changes which data sources feed
@@ -1544,6 +1548,7 @@ function AlertsCategory({ s, update }: { s: Settings; update: Update }) {
 }
 
 function BudgetInput({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
+  const input = useNumberDraft(value, onChange);
   return (
     <label className="flex flex-col gap-[5px]">
       <span className="text-xs text-zinc-500 dark:text-zinc-400">{label}</span>
@@ -1553,8 +1558,7 @@ function BudgetInput({ label, value, onChange }: { label: string; value: number;
           type="number"
           min={0}
           step="1"
-          value={value}
-          onChange={(e) => onChange(Math.max(0, Number(e.target.value) || 0))}
+          {...input}
           className="min-w-0 flex-1 bg-transparent tabular-nums text-zinc-900 outline-none dark:text-zinc-100"
         />
       </span>
@@ -1748,7 +1752,7 @@ function AssistantCategory({ s, update, platform }: { s: Settings; update: Updat
     update((cur) => {
       const defaultModel =
         id === "ollama"
-          ? cur.defaultModel || DEFAULT_MODEL_FOR.ollama
+          ? (cur.provider === "ollama" && cur.defaultModel) || DEFAULT_MODEL_FOR.ollama
           : PROVIDER_MODELS[id].some((m) => m.id === cur.defaultModel)
             ? cur.defaultModel
             : DEFAULT_MODEL_FOR[id];
@@ -1785,7 +1789,10 @@ function AssistantCategory({ s, update, platform }: { s: Settings; update: Updat
           onEndpointChange={(v) =>
             update((cur) => ({ ...cur, ollamaEndpoint: v.trim() || DEFAULT_OLLAMA_ENDPOINT }))
           }
-          onModelChange={setModel}
+          onModelChange={(model) =>
+            // The probe can answer after another provider was picked.
+            update((cur) => (cur.provider === "ollama" ? { ...cur, defaultModel: model } : cur))
+          }
         />
       ) : (
         <>
@@ -1902,7 +1909,14 @@ function OllamaConfig({
       return;
     }
     try {
-      setStatus({ kind: "ok", models: await listOllamaModels(normalized) });
+      const models = await listOllamaModels(normalized);
+      setStatus({ kind: "ok", models });
+      // The saved model may not be installed here (the default is a guess).
+      const names = models.map((m) => m.name);
+      if (names.length > 0 && !names.includes(activeModel)) {
+        const tagged = `${activeModel}:latest`;
+        onModelChange(names.includes(tagged) ? tagged : names[0]);
+      }
     } catch (e) {
       setStatus({ kind: "error", message: e instanceof Error ? e.message : "Couldn't list models." });
     }

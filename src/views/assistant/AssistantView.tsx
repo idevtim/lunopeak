@@ -49,6 +49,35 @@ import type {
 
 const TOOL_LOOP_LIMIT = 6;
 
+/**
+ * Answer tool calls that never got a result (the app closed mid-call, or the
+ * reply was cut off). Providers reject a history that leaves one open. The
+ * result goes right after its call, so earlier messages stay as they were.
+ */
+function closeToolCalls(messages: ChatMessage[]): ChatMessage[] {
+  return messages.flatMap((m, i) => {
+    if (m.role !== "assistant" || !Array.isArray(m.content)) return [m];
+    const calls = m.content.filter((b): b is ToolUseBlock => b.type === "tool_use");
+    if (calls.length === 0 || Array.isArray(messages[i + 1]?.content)) return [m];
+    const results = calls.map(
+      (b): ToolResultBlock => ({ type: "tool_result", tool_use_id: b.id, content: "Stopped", is_error: true }),
+    );
+    return [m, { role: "user", content: results }];
+  });
+}
+
+/** Why a reply ended early, in the user's terms, or null if it didn't. */
+function cutOffNotice(stopReason: string): string | null {
+  switch (stopReason) {
+    case "max_tokens":
+      return "The reply hit its length limit and was cut off. Try asking for something shorter.";
+    case "refusal":
+      return "The model declined to answer this. Try rephrasing it, or pick another model.";
+    default:
+      return null;
+  }
+}
+
 export function AssistantView() {
   const qc = useQueryClient();
   const settings = useQuery(queries.settings);
@@ -111,6 +140,7 @@ export function AssistantView() {
   const isThinking = useAssistantStore((s) => s.isThinking);
   const error = useAssistantStore((s) => s.error);
   const setMessages = useAssistantStore((s) => s.setMessages);
+  const ensureConversation = useAssistantStore((s) => s.ensureConversation);
   const setThinking = useAssistantStore((s) => s.setThinking);
   const setError = useAssistantStore((s) => s.setError);
   const newConversation = useAssistantStore((s) => s.newConversation);
@@ -136,7 +166,7 @@ export function AssistantView() {
   // AbortController for the in-flight provider request + tool loop. The Stop
   // button calls .abort(); the loop checks `signal.aborted` between hops so
   // a mid-tool-call stop also unwinds cleanly.
-  const abortRef = useRef<AbortController | null>(null);
+  const abortRef = useRef<{ controller: AbortController; chatId: string } | null>(null);
 
   // Autoscroll on new messages / thinking state
   useEffect(() => {
@@ -146,10 +176,18 @@ export function AssistantView() {
     });
   }, [messages, isThinking]);
 
-  // Reset input focus when switching conversations
+  // Reset input focus when switching conversations, and stop a reply still
+  // coming in for the chat that was left: "Thinking…" and errors belong to
+  // whichever chat is open.
   useEffect(() => {
+    const running = abortRef.current;
+    if (running && running.chatId !== currentId) {
+      abortRef.current = null;
+      running.controller.abort();
+      setThinking(false);
+    }
     inputRef.current?.focus();
-  }, [currentId]);
+  }, [currentId, setThinking]);
 
   const handleSend = useCallback(
     async (override?: string) => {
@@ -166,21 +204,26 @@ export function AssistantView() {
       setError(null);
       if (!override) setInput("");
 
+      // Everything below writes to this chat, even if another is opened.
+      const chatId = ensureConversation();
+      const history =
+        useAssistantStore.getState().conversations.find((c) => c.id === chatId)?.messages ?? [];
       const controller = new AbortController();
-      abortRef.current = controller;
+      abortRef.current = { controller, chatId };
       const { signal } = controller;
 
       // Capture before we mutate — used to trigger smart-titling exactly once
       // per conversation, on its very first user turn.
-      const isFirstUserMessage = messages.length === 0;
+      const isFirstUserMessage = history.length === 0;
 
       const userMsg: ChatMessage = { role: "user", content: text };
-      let convo: ChatMessage[] = [...messages, userMsg];
-      setMessages(convo);
+      let convo: ChatMessage[] = [...closeToolCalls(history), userMsg];
+      setMessages(chatId, convo);
       setThinking(true);
 
       try {
         let safety = TOOL_LOOP_LIMIT;
+        let notice: string | null = "The assistant stopped after looking things up several times. Ask again to continue.";
         while (safety-- > 0) {
           if (signal.aborted) break;
           const { message, stopReason } = await sendMessage(provider, {
@@ -189,15 +232,26 @@ export function AssistantView() {
             messages: convo,
             signal,
           });
+          if (stopReason !== "tool_use") notice = cutOffNotice(stopReason);
+
+          // A declined reply isn't kept, nor one that ran out before saying
+          // anything: providers reject an empty turn in the history.
+          const content = message.content as ContentBlock[];
+          if (stopReason === "refusal" || !content.some((b) => b.type === "text" || b.type === "tool_use")) {
+            notice ??= "The model sent back an empty reply. Try asking again.";
+            break;
+          }
           convo = [...convo, message];
-          setMessages(convo);
+          if (stopReason !== "tool_use") convo = closeToolCalls(convo);
+          setMessages(chatId, convo);
 
           if (stopReason !== "tool_use") break;
 
-          const blocks = (message.content as ContentBlock[]).filter(
-            (b): b is ToolUseBlock => b.type === "tool_use",
-          );
-          if (blocks.length === 0) break;
+          const blocks = content.filter((b): b is ToolUseBlock => b.type === "tool_use");
+          if (blocks.length === 0) {
+            notice = null;
+            break;
+          }
 
           const resultBlocks: ToolResultBlock[] = await Promise.all(
             blocks.map(async (b) => {
@@ -210,30 +264,27 @@ export function AssistantView() {
               };
             }),
           );
-          if (signal.aborted) break;
+          // Saved even after a Stop, so the calls above aren't left open.
           convo = [...convo, { role: "user", content: resultBlocks }];
-          setMessages(convo);
+          setMessages(chatId, convo);
         }
+        if (notice && !signal.aborted) setError(notice);
 
         // Smart title: best-effort, fire-and-forget. Only on the first turn
         // and only if the user didn't stop. Uses a fresh, untracked signal
         // so a later "Stop" on the next request doesn't cancel this.
         if (isFirstUserMessage && !signal.aborted) {
-          const conversationId =
-            useAssistantStore.getState().currentId ?? null;
-          if (conversationId) {
-            void generateTitle(provider, {
-              apiKey,
-              model,
-              userMessage: text,
+          void generateTitle(provider, {
+            apiKey,
+            model,
+            userMessage: text,
+          })
+            .then((title) => {
+              if (title) applyAutoTitle(chatId, title);
             })
-              .then((title) => {
-                if (title) applyAutoTitle(conversationId, title);
-              })
-              .catch(() => {
-                /* title gen is best-effort — placeholder title stays */
-              });
-          }
+            .catch(() => {
+              /* title gen is best-effort — placeholder title stays */
+            });
         }
       } catch (e) {
         // AbortError isn't a real failure — the user asked to stop.
@@ -244,17 +295,19 @@ export function AssistantView() {
           setError(e instanceof Error ? e.message : String(e));
         }
       } finally {
-        if (abortRef.current === controller) abortRef.current = null;
-        setThinking(false);
-        inputRef.current?.focus();
+        if (abortRef.current?.controller === controller) {
+          abortRef.current = null;
+          setThinking(false);
+          inputRef.current?.focus();
+        }
       }
     },
     [
       apiKey,
       applyAutoTitle,
+      ensureConversation,
       input,
       isThinking,
-      messages,
       model,
       offlineBlocked,
       provider,
@@ -265,13 +318,13 @@ export function AssistantView() {
   );
 
   const handleStop = useCallback(() => {
-    abortRef.current?.abort();
+    abortRef.current?.controller.abort();
   }, []);
 
   // If the user navigates away or unmounts mid-request, drop the in-flight
   // call so we don't keep paying tokens or hold a dangling fetch.
   useEffect(() => {
-    return () => abortRef.current?.abort();
+    return () => abortRef.current?.controller.abort();
   }, []);
 
   // Auto-send a `?q=...` prompt deep-linked from another view (e.g. Hygiene).

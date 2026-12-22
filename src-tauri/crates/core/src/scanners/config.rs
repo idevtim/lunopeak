@@ -602,16 +602,16 @@ fn hygiene_for_repo(name: &str, path: &str) -> Vec<HygieneIssue> {
         }
 
         if env_file.is_file() {
-            let gi = fs::read_to_string(&gitignore).unwrap_or_default();
-            let ignored = gi
-                .lines()
-                .any(|line| matches!(line.trim(), ".env" | ".env.*" | "*.env"));
+            let ignored = crate::scanners::git::is_ignored(p, ".env").unwrap_or_else(|| {
+                let gi = fs::read_to_string(&gitignore).unwrap_or_default();
+                gi.lines().any(|line| matches!(line.trim(), ".env" | "/.env" | ".env*" | "*.env"))
+            });
             if !ignored {
                 out.push(HygieneIssue {
                     repo_name: Some(name.to_string()),
                     repo_path: Some(path.to_string()),
                     kind: "env-not-gitignored".into(),
-                    message: ".env exists but isn't gitignored".into(),
+                    message: ".env isn't protected: Git tracks it or doesn't ignore it".into(),
                     severity: Severity::Error,
                     command: None,
                     target: None,

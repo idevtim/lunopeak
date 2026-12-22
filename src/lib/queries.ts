@@ -338,6 +338,40 @@ export const queries = {
 } as const;
 
 /**
+ * Forget everything read from the user's repos, after the project folders
+ * change. Queries on screen refetch now; the rest are removed, because
+ * `refetchOnMount: false` would hand their old lists back.
+ */
+export function dropRepoQueries(qc: QueryClient) {
+  const keys: ReadonlyArray<readonly unknown[]> = [
+    queries.repos.queryKey,
+    queries.reposOverview.queryKey,
+    queries.repoActivity.queryKey,
+    queries.hygiene.queryKey,
+    queries.auditTargets.queryKey,
+    queries.deps.queryKey,
+    queries.worktrees.queryKey,
+    queries.envFiles.queryKey,
+    queries.setup.queryKey,
+    queries.setupOverview.queryKey,
+    queries.claudeMd.queryKey,
+    queries.claudeMdLintReports.queryKey,
+    queries.skills.queryKey,
+    queries.agents.queryKey,
+    queries.hooks.queryKey,
+    queries.diffs.queryKey,
+    queries.timeline.queryKey,
+    queries.pullRequests.queryKey,
+    ["repo-insights"],
+    ["pr-insights"],
+  ];
+  for (const queryKey of keys) {
+    qc.removeQueries({ queryKey, type: "inactive" });
+    void qc.invalidateQueries({ queryKey });
+  }
+}
+
+/**
  * Warm the heavy queries on app boot so the first navigation to any view
  * paints with cached data. Backend cache means the second call is also
  * fast — this just bridges the *first* render gap.

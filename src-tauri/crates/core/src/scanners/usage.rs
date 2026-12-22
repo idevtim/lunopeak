@@ -1459,7 +1459,7 @@ impl WindowAcc {
         self.cache_creation += cc;
         self.messages += 1;
         if let Some(m) = model {
-            self.cost += pricing::cost_of(
+            self.cost += pricing::cost_at_speed(
                 m,
                 &crate::models::TokenUsage {
                     input: i,
@@ -1468,6 +1468,7 @@ impl WindowAcc {
                     cache_creation: cc,
                     cache_creation_1h: cc_1h,
                 },
+                usage.speed.as_deref(),
                 Some(ts),
             );
         }
@@ -1499,6 +1500,8 @@ struct ClaudeUsageBlob {
     cache_read_input_tokens: Option<u64>,
     cache_creation_input_tokens: Option<u64>,
     cache_creation: Option<CacheCreationBlob>,
+    /// "standard" or "fast"; absent in older transcripts.
+    speed: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1643,14 +1646,13 @@ fn codex_rollout_usage() -> Option<ProviderUsage> {
     }
 
     // Walk the tree (~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl[.zst]) and
-    // pick the file with the most recent mtime — it holds the freshest
-    // rate_limits block.
-    let latest = crate::scanners::codex::rollout_files(&root)
-        .into_iter()
-        .max_by_key(|(_, mt)| *mt)
-        .map(|(p, _)| p)?;
-
-    let parsed = parse_codex_file(&latest)?;
+    // take the freshest rate_limits block. A session that has just started
+    // has none yet, so look a little further back than the newest file.
+    // Only a little: rollouts run to megabytes, and API-key sessions never
+    // have limits.
+    let mut files = crate::scanners::codex::rollout_files(&root);
+    files.sort_by_key(|(_, mt)| std::cmp::Reverse(*mt));
+    let parsed = files.iter().take(5).find_map(|(p, _)| parse_codex_file(p))?;
     let window = |l: Option<CodexLimit>| {
         l.map(|l| CodexWindow {
             used_percent: l.used_percent,
@@ -1707,7 +1709,7 @@ fn parse_codex_file(path: &PathBuf) -> Option<CodexParsed> {
         if payload.get("type").and_then(|v| v.as_str()) != Some("token_count") {
             continue;
         }
-        let Some(rate) = payload.get("rate_limits") else {
+        let Some(rate) = payload.get("rate_limits").filter(|r| !r.is_null()) else {
             continue;
         };
         // Take the LAST rate_limits block in the file — that's the most

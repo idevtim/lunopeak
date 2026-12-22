@@ -419,9 +419,6 @@ pub fn scan_env(repos: &[(String, String)]) -> Vec<EnvFile> {
     for (name, path) in repos {
         let p = Path::new(path);
         let gitignore = fs::read_to_string(p.join(".gitignore")).unwrap_or_default();
-        let gitignored_globally = gitignore
-            .lines()
-            .any(|l| matches!(l.trim(), ".env" | ".env.*" | "*.env" | ".env*"));
         let repo_has_example = p.join(".env.example").is_file();
 
         for fname in ENV_FILES {
@@ -430,7 +427,12 @@ pub fn scan_env(repos: &[(String, String)]) -> Vec<EnvFile> {
                 continue;
             };
             let keys = parse_env_keys(&raw);
-            let gitignored = gitignored_globally || gitignore.lines().any(|l| l.trim() == *fname);
+            let gitignored = crate::scanners::git::is_ignored(p, fname).unwrap_or_else(|| {
+                gitignore.lines().any(|l| {
+                    let l = l.trim();
+                    l == *fname || l == ".env*" || (l == ".env.*" && *fname != ".env")
+                })
+            });
             // "committed_risk" = file exists AND isn't gitignored.
             let committed_risk = !gitignored;
             out.push(EnvFile {

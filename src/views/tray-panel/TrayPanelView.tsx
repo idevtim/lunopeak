@@ -140,6 +140,7 @@ export function TrayPanelView() {
       void queryClient.invalidateQueries({ queryKey: queries.costs.queryKey });
       void queryClient.invalidateQueries({ queryKey: queries.liveContexts.queryKey });
       void queryClient.invalidateQueries({ queryKey: queries.remoteLive.queryKey });
+      void queryClient.invalidateQueries({ queryKey: queries.settings.queryKey });
     }).then((fn) => unlisteners.push(fn));
     // DOM-native blur on this webview's window — scoped to the tray panel
     // only. We can't use Tauri's global `listen("tauri://blur")` because it

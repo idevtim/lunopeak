@@ -40,7 +40,13 @@ export function TranscriptsView() {
   const searching = debounced.length >= 2;
   const search = useQuery({
     queryKey: ["transcript-search", debounced],
-    queryFn: () => api.searchTranscripts(debounced),
+    // A newer search makes the backend stop this one early with partial
+    // results. Reading the signal has it cancelled instead of cached.
+    queryFn: async ({ signal }) => {
+      const matches = await api.searchTranscripts(debounced);
+      signal.throwIfAborted();
+      return matches;
+    },
     enabled: searching,
     placeholderData: keepPreviousData,
     staleTime: 60 * 1000,
@@ -130,7 +136,7 @@ export function TranscriptsView() {
               </p>
             ) : list.length === 0 ? (
               <p className="px-2.5 py-4 text-[12.5px] text-zinc-500 dark:text-zinc-400">
-                No conversation mentions “{debounced}”.
+                {searching && search.isFetching ? "Searching…" : `No conversation mentions “${debounced}”.`}
               </p>
             ) : (
               list.slice(0, LIST_LIMIT).map(({ session: s, matches }) => (

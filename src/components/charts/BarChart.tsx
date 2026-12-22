@@ -48,7 +48,7 @@ export function BarChart({
   axisLabels,
   referenceLine,
 }: BarChartProps) {
-  const max = Math.max(1, referenceLine?.value ?? 0, ...data.map((d) => d.value));
+  const max = Math.max(referenceLine?.value ?? 0, ...data.map((d) => d.value)) || 1;
   const [hovered, setHovered] = useState<number | null>(null);
 
   return (

@@ -701,7 +701,8 @@ pub struct ModelUsage {
     pub cache_read_tokens: u64,
     /// USD this model's discounted cache-read rate saved versus the standard
     /// 0.1× rate for its tier. Zero for every model without such a discount —
-    /// today Fable 5.1 / 5.2, Mythos 5.1 / 5.2 and Opus 5.5 carry one. See `pricing::cache_read_savings_usd`.
+    /// today Fable 5.1 / 5.2, Mythos 5.1 / 5.2, Opus 5.5 / 5.6 and
+    /// Sonnet 5.5 / 5.6 carry one. See `pricing::cache_read_savings_usd`.
     pub cache_read_savings_usd: f64,
 }
 
@@ -715,7 +716,8 @@ pub struct CostBreakdown {
     pub total_messages: u64,
     pub by_model: Vec<ModelUsage>,
     pub by_repo: Vec<RepoCost>,
-    /// Spend per day for the last 30 days, oldest → newest.
+    /// Spend per day for the last 31 days, oldest → newest: a whole month to
+    /// date, even on the 31st.
     pub by_day: Vec<f64>,
 }
 

@@ -40,7 +40,9 @@ export async function sendAnthropic({
     },
     body: JSON.stringify({
       model,
-      max_tokens: 4096,
+      // Thinking counts toward this and is always on for the newer models, so
+      // a low cap can leave no room for the answer.
+      max_tokens: 16000,
       system,
       ...(tools.length > 0 ? { tools } : {}),
       messages,

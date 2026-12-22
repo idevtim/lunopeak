@@ -128,8 +128,7 @@ function Body({
   const daysLeft = daysInMonth - dayOfMonth;
   const monthName = now.toLocaleDateString(undefined, { month: "long" });
   const monthEnd = monthDay(new Date(now.getFullYear(), now.getMonth(), daysInMonth));
-  // `byDay` is a rolling 30-day window ending today, so on the 31st the
-  // month's first day has already rolled off — it shows as "no data".
+  // `byDay` covers 31 days ending today, so it always reaches the 1st.
   const monthDays = days.slice(-dayOfMonth);
   const monthSpend = sum(monthDays);
   const projection = (monthSpend / dayOfMonth) * daysInMonth;
@@ -387,12 +386,11 @@ function DailyChart({
   );
   const abovePace = pace > 0 ? spent.filter((d) => d.v > pace).length : 0;
 
-  const ticks = [
-    monthDay(dateOf(1)),
-    dayOfMonth > 18 ? monthDay(dateOf(15)) : null,
-    "Today",
-    dayOfMonth < daysInMonth ? monthDay(dateOf(daysInMonth)) : null,
-  ].filter((t): t is string => t !== null);
+  // Each label sits under its bar; ones that would run into "Today" are left out.
+  const ticks = [1, 15, daysInMonth]
+    .filter((day) => Math.abs(day - dayOfMonth) > 3 && (day !== 15 || dayOfMonth > 15))
+    .map((day) => ({ day, label: monthDay(dateOf(day)) }))
+    .concat({ day: dayOfMonth, label: "Today" });
 
   return (
     <Card className="flex flex-col gap-3 px-[18px] pb-4 pt-3.5">
@@ -412,9 +410,20 @@ function DailyChart({
         gapClassName="gap-1"
         referenceLine={pace > 0 ? { value: pace, label: `Budget pace ${formatUsd(pace)}/day` } : undefined}
       />
-      <div className="flex justify-between text-[11.5px] text-zinc-500 dark:text-zinc-400">
-        {ticks.map((t) => (
-          <span key={t}>{t}</span>
+      <div className="relative h-[17px] text-[11.5px] text-zinc-500 dark:text-zinc-400">
+        {ticks.map(({ day, label }) => (
+          <span
+            key={label}
+            className={cn(
+              "absolute whitespace-nowrap",
+              day === 1 ? "left-0" : day === daysInMonth ? "right-0" : "-translate-x-1/2",
+            )}
+            style={
+              day === 1 || day === daysInMonth ? undefined : { left: `${((day - 0.5) / daysInMonth) * 100}%` }
+            }
+          >
+            {label}
+          </span>
         ))}
       </div>
       {biggest && (
@@ -615,8 +624,8 @@ function ModelsCard({ byModel }: { byModel: ModelUsage[] }) {
 }
 
 /**
- * Fable / Mythos 5.1 and 5.2 and Opus 5.5 bill cache reads below the standard
- * 0.1× of input. The dollar figure comes from the Rust pricing module and is
+ * Fable / Mythos 5.1 and 5.2 and Opus / Sonnet 5.5 and 5.6 bill cache reads
+ * below the standard 0.1× of input. The dollar figure comes from the Rust pricing module and is
  * already reflected in the totals — this just names it.
  */
 function CacheSavingsNote({ byModel }: { byModel: ModelUsage[] }) {
