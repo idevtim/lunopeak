@@ -2024,10 +2024,6 @@ mod tests {
         assert!((costs(&[rolled.clone()]).subagent_usd - rolled.subagent_cost_usd).abs() < 1e-9);
     }
 
-    /// A session whose cost lands on multiple days must spread across those
-    /// days — not collapse onto its start date. This is the invariant that
-    /// keeps the "Today" cost from being smaller than the per-message 5h
-    /// window (which would otherwise show session cost > today cost).
     #[test]
     fn repo_detail_bills_a_resumed_session_when_it_spent() {
         let day_ms = 24 * 60 * 60 * 1000;
@@ -2063,6 +2059,10 @@ mod tests {
         assert_eq!(d.by_weekly_session[0].sessions, 1);
     }
 
+    /// A session whose cost lands on multiple days must spread across those
+    /// days — not collapse onto its start date. This is the invariant that
+    /// keeps the "Today" cost from being smaller than the per-message 5h
+    /// window (which would otherwise show session cost > today cost).
     #[test]
     fn cost_day_buckets_split_session_across_midnight() {
         let today = Local::now().date_naive();

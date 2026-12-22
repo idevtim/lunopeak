@@ -611,7 +611,7 @@ fn hygiene_for_repo(name: &str, path: &str) -> Vec<HygieneIssue> {
                     repo_name: Some(name.to_string()),
                     repo_path: Some(path.to_string()),
                     kind: "env-not-gitignored".into(),
-                    message: ".env exists but isn't gitignored".into(),
+                    message: ".env isn't protected: Git tracks it or doesn't ignore it".into(),
                     severity: Severity::Error,
                     command: None,
                     target: None,

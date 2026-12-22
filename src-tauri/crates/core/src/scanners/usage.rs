@@ -1648,9 +1648,11 @@ fn codex_rollout_usage() -> Option<ProviderUsage> {
     // Walk the tree (~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl[.zst]) and
     // take the freshest rate_limits block. A session that has just started
     // has none yet, so look a little further back than the newest file.
+    // Only a little: rollouts run to megabytes, and API-key sessions never
+    // have limits.
     let mut files = crate::scanners::codex::rollout_files(&root);
     files.sort_by_key(|(_, mt)| std::cmp::Reverse(*mt));
-    let parsed = files.iter().take(20).find_map(|(p, _)| parse_codex_file(p))?;
+    let parsed = files.iter().take(5).find_map(|(p, _)| parse_codex_file(p))?;
     let window = |l: Option<CodexLimit>| {
         l.map(|l| CodexWindow {
             used_percent: l.used_percent,
