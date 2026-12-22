@@ -109,11 +109,25 @@ pub fn window_running(app: &AppHandle) -> bool {
     live_pid(app, WINDOW_PIDFILE).is_some()
 }
 
+/// True if `pid` runs a binary named like ours (window and agent share the
+/// name). A pidfile can outlive its process, and macOS reuses PIDs, so a live
+/// PID alone may be a stranger that Quit would then kill. If `ps` can't be
+/// run, trust the pidfile.
+fn pid_is_ours(pid: u32) -> bool {
+    let Ok(out) = Command::new("ps").args(["-p", &pid.to_string(), "-o", "comm="]).output() else {
+        return true;
+    };
+    let ours = std::env::current_exe().ok().and_then(|p| p.file_name().map(|n| n.to_owned()));
+    let comm = String::from_utf8_lossy(&out.stdout);
+    let theirs = std::path::Path::new(comm.trim()).file_name();
+    ours.is_none() || theirs == ours.as_deref()
+}
+
 /// Read a live PID from a pidfile, or `None` if absent/stale.
 fn live_pid(app: &AppHandle, name: &str) -> Option<u32> {
     let path = config_file(app, name)?;
     let pid = std::fs::read_to_string(&path).ok()?.trim().parse::<u32>().ok()?;
-    pid_alive(pid).then_some(pid)
+    (pid_alive(pid) && pid_is_ours(pid)).then_some(pid)
 }
 
 /// Stash the route a window should open on, for the frontend to pick up via

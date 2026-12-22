@@ -234,7 +234,7 @@ fn parse_session_file(path: &Path, subagents: &[PathBuf]) -> Option<Session> {
             {
                 let turn = turn_usage(u);
                 if let Some(m) = msg.and_then(|m| m.get("model")).and_then(|v| v.as_str()) {
-                    let turn_cost = pricing::cost_of(m, &turn, timestamp.or(start_ts));
+                    let turn_cost = pricing::cost_at_speed(m, &turn, turn_speed(u), timestamp.or(start_ts));
                     cost += turn_cost;
                     // Attribute this message's spend to the local day it
                     // happened on, so a midnight-crossing or resumed session
@@ -384,6 +384,11 @@ fn turn_usage(u: &serde_json::Value) -> TokenUsage {
             .get("cache_creation")
             .and_then(|c| c.get("ephemeral_1h_input_tokens"))),
     }
+}
+
+/// "standard" or "fast"; absent in older transcripts.
+fn turn_speed(u: &serde_json::Value) -> Option<&str> {
+    u.get("speed").and_then(|v| v.as_str())
 }
 
 /// Claude Code writes one transcript line per content block of an API
@@ -551,7 +556,7 @@ fn add_subagent_spend(
             .get("timestamp")
             .and_then(|v| v.as_str())
             .and_then(parse_iso_ts);
-        let turn_cost = pricing::cost_of(m, &turn, ts);
+        let turn_cost = pricing::cost_at_speed(m, &turn, turn_speed(u), ts);
         cost += turn_cost;
         if let (Some((days, slots)), Some(ts)) = (cost_by_day.as_mut(), ts) {
             add_day_spend(days, slots, ts, turn_cost);
@@ -777,7 +782,7 @@ pub fn scan_detail(id: &str) -> Option<SessionDetail> {
                 {
                     let turn = turn_usage(u);
                     if let Some(m) = msg.and_then(|m| m.get("model")).and_then(|v| v.as_str()) {
-                        cost += pricing::cost_of(m, &turn, Some(ts));
+                        cost += pricing::cost_at_speed(m, &turn, turn_speed(u), Some(ts));
                     }
                     add_usage(&mut usage, &turn);
                 }
@@ -1296,7 +1301,7 @@ pub fn costs(sessions: &[Session]) -> CostBreakdown {
     let mut by_repo: Vec<RepoCost> = by_repo.into_values().collect();
     by_repo.sort_by(|a, b| b.cost_usd.partial_cmp(&a.cost_usd).unwrap());
 
-    let by_day = cost_day_buckets(sessions, 30);
+    let by_day = cost_day_buckets(sessions, COST_DAYS);
 
     CostBreakdown {
         total_usd: total,
@@ -1306,6 +1311,31 @@ pub fn costs(sessions: &[Session]) -> CostBreakdown {
         by_model,
         by_repo,
         by_day,
+    }
+}
+
+/// One session's spend in one 15-minute slot, for `repo_cost_detail`.
+struct Spend {
+    ts: i64,
+    /// Index of the session, so a bucket counts it once.
+    session: usize,
+    messages: u64,
+    tokens: u64,
+    cost_usd: f64,
+}
+
+/// Adds spend to buckets, counting each session once per bucket.
+#[derive(Default)]
+struct BucketFill(HashSet<(i64, usize)>);
+
+impl BucketFill {
+    fn add(&mut self, b: &mut CostBucket, e: &Spend) {
+        if self.0.insert((b.start_ts, e.session)) {
+            b.sessions += 1;
+        }
+        b.messages += e.messages;
+        b.tokens += e.tokens;
+        b.cost_usd += e.cost_usd;
     }
 }
 
@@ -1332,35 +1362,41 @@ pub fn repo_cost_detail(sessions: &[Session], repo_key: &str) -> RepoCostDetail 
     // main Costs view's byDay window.
     let today_local = Local::now().date_naive();
     let cutoff_local = today_local - ChronoDuration::days(29);
-    let in_window: Vec<&Session> = matching
-        .iter()
-        .copied()
-        .filter(|s| {
-            let Some(local_date) = millis_to_local_date(s.start_ts) else {
-                return false;
-            };
-            local_date >= cutoff_local && local_date <= today_local
-        })
-        .collect();
+    let in_window = |ts: i64| {
+        millis_to_local_date(ts).is_some_and(|d| d >= cutoff_local && d <= today_local)
+    };
+
+    // Spend lands when it happened, like the main view's byDay: a session
+    // resumed today bills today, whenever it started. Messages and tokens
+    // aren't recorded per slot, so they go with the session's first entry.
+    let mut spend: Vec<Spend> = Vec::new();
+    for (session, s) in matching.iter().enumerate() {
+        let from = spend.len();
+        for (&ts, &cost_usd) in s.cost_by_slot.iter().filter(|(&ts, _)| in_window(ts)) {
+            spend.push(Spend { ts, session, messages: 0, tokens: 0, cost_usd });
+        }
+        if spend.len() == from && in_window(s.start_ts) {
+            spend.push(Spend { ts: s.start_ts, session, messages: 0, tokens: 0, cost_usd: 0.0 });
+        }
+        if let Some(first) = spend.get_mut(from) {
+            first.messages = s.message_count as u64;
+            first.tokens = s.usage.input + s.usage.output;
+        }
+    }
+    spend.sort_by_key(|e| e.ts);
 
     // Totals across the rolling 30 day window.
-    let mut totals = CostTotals {
-        sessions: 0,
-        messages: 0,
-        tokens: 0,
-        cost_usd: 0.0,
+    let totals = CostTotals {
+        sessions: spend.iter().map(|e| e.session).collect::<HashSet<_>>().len() as u32,
+        messages: spend.iter().map(|e| e.messages).sum(),
+        tokens: spend.iter().map(|e| e.tokens).sum(),
+        cost_usd: spend.iter().map(|e| e.cost_usd).sum(),
     };
-    for s in &in_window {
-        totals.sessions += 1;
-        totals.messages += s.message_count as u64;
-        totals.tokens += s.usage.input + s.usage.output;
-        totals.cost_usd += s.cost_usd;
-    }
 
-    let by_day = bucket_by_day(&in_window, cutoff_local, today_local);
-    let by_five_hour = bucket_by_five_hour(&in_window);
-    let by_week = bucket_by_week(&in_window, cutoff_local, today_local);
-    let by_weekly_session = bucket_by_weekly_session(&in_window);
+    let by_day = bucket_by_day(&spend, cutoff_local, today_local);
+    let by_five_hour = bucket_by_five_hour(&spend);
+    let by_week = bucket_by_week(&spend, cutoff_local, today_local);
+    let by_weekly_session = bucket_by_weekly_session(&spend);
 
     // Repo metadata: take the first session that has both fields.
     let repo_name = matching
@@ -1407,7 +1443,7 @@ fn millis_to_local_date(ms: i64) -> Option<NaiveDate> {
 
 /// Daily buckets between cutoff..=today inclusive, oldest → newest. Empty
 /// days are included so the UI can paint a continuous strip.
-fn bucket_by_day(sessions: &[&Session], cutoff: NaiveDate, today: NaiveDate) -> Vec<CostBucket> {
+fn bucket_by_day(spend: &[Spend], cutoff: NaiveDate, today: NaiveDate) -> Vec<CostBucket> {
     let span = (today - cutoff).num_days() + 1;
     let mut out: Vec<CostBucket> = Vec::with_capacity(span as usize);
     for i in 0..span {
@@ -1434,16 +1470,14 @@ fn bucket_by_day(sessions: &[&Session], cutoff: NaiveDate, today: NaiveDate) -> 
         });
     }
 
-    for s in sessions {
-        let Some(date) = millis_to_local_date(s.start_ts) else {
+    let mut fill = BucketFill::default();
+    for e in spend {
+        let Some(date) = millis_to_local_date(e.ts) else {
             continue;
         };
         let diff = (date - cutoff).num_days();
         if let Some(b) = out.get_mut(diff as usize) {
-            b.sessions += 1;
-            b.messages += s.message_count as u64;
-            b.tokens += s.usage.input + s.usage.output;
-            b.cost_usd += s.cost_usd;
+            fill.add(b, e);
         }
     }
     out
@@ -1454,10 +1488,11 @@ const FIVE_HOUR_MS: i64 = 5 * 60 * 60 * 1000;
 /// Anthropic-style 5h windows aligned to floor(ts / 5h). Only windows with
 /// activity are emitted, newest → oldest (the UI typically wants "latest
 /// 5h windows" at the top).
-fn bucket_by_five_hour(sessions: &[&Session]) -> Vec<CostBucket> {
+fn bucket_by_five_hour(spend: &[Spend]) -> Vec<CostBucket> {
     let mut buckets: BTreeMap<i64, CostBucket> = BTreeMap::new();
-    for s in sessions {
-        let start = (s.start_ts / FIVE_HOUR_MS) * FIVE_HOUR_MS;
+    let mut fill = BucketFill::default();
+    for e in spend {
+        let start = (e.ts / FIVE_HOUR_MS) * FIVE_HOUR_MS;
         let end = start + FIVE_HOUR_MS;
         let entry = buckets.entry(start).or_insert_with(|| CostBucket {
             start_ts: start,
@@ -1468,10 +1503,7 @@ fn bucket_by_five_hour(sessions: &[&Session]) -> Vec<CostBucket> {
             tokens: 0,
             cost_usd: 0.0,
         });
-        entry.sessions += 1;
-        entry.messages += s.message_count as u64;
-        entry.tokens += s.usage.input + s.usage.output;
-        entry.cost_usd += s.cost_usd;
+        fill.add(entry, e);
     }
     // BTreeMap iterates ascending; reverse for newest-first.
     buckets.into_values().rev().collect()
@@ -1506,7 +1538,7 @@ fn format_window_label(start_ms: i64, end_ms: i64) -> String {
 }
 
 /// Calendar-week buckets (Mon → Sun) spanning cutoff..=today.
-fn bucket_by_week(sessions: &[&Session], cutoff: NaiveDate, today: NaiveDate) -> Vec<CostBucket> {
+fn bucket_by_week(spend: &[Spend], cutoff: NaiveDate, today: NaiveDate) -> Vec<CostBucket> {
     // Roll back to the Monday of the earliest covered week.
     let first_monday =
         cutoff - ChronoDuration::days(cutoff.weekday().num_days_from_monday() as i64);
@@ -1544,8 +1576,9 @@ fn bucket_by_week(sessions: &[&Session], cutoff: NaiveDate, today: NaiveDate) ->
         })
         .collect();
 
-    for s in sessions {
-        let Some(date) = millis_to_local_date(s.start_ts) else {
+    let mut fill = BucketFill::default();
+    for e in spend {
+        let Some(date) = millis_to_local_date(e.ts) else {
             continue;
         };
         let monday = date - ChronoDuration::days(date.weekday().num_days_from_monday() as i64);
@@ -1554,10 +1587,7 @@ fn bucket_by_week(sessions: &[&Session], cutoff: NaiveDate, today: NaiveDate) ->
                 .map(|d| d == monday)
                 .unwrap_or(false)
         }) {
-            b.sessions += 1;
-            b.messages += s.message_count as u64;
-            b.tokens += s.usage.input + s.usage.output;
-            b.cost_usd += s.cost_usd;
+            fill.add(b, e);
         }
     }
     // Newest week first.
@@ -1567,18 +1597,16 @@ fn bucket_by_week(sessions: &[&Session], cutoff: NaiveDate, today: NaiveDate) ->
 
 const WEEKLY_SESSION_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
-/// Anthropic-style 7-day rolling sessions. Walk sessions in time order;
-/// each block starts at the first session after the previous block ended,
+/// Anthropic-style 7-day rolling sessions. Walk spend in time order (`spend`
+/// is sorted); each block starts at the first spend after the previous block ended,
 /// and runs for 7 days from that start.
-fn bucket_by_weekly_session(sessions: &[&Session]) -> Vec<CostBucket> {
-    let mut sorted: Vec<&Session> = sessions.to_vec();
-    sorted.sort_by_key(|s| s.start_ts);
-
+fn bucket_by_weekly_session(spend: &[Spend]) -> Vec<CostBucket> {
     let mut out: Vec<CostBucket> = Vec::new();
     let mut block_end: i64 = i64::MIN;
-    for s in sorted {
-        if s.start_ts >= block_end {
-            let start = s.start_ts;
+    let mut fill = BucketFill::default();
+    for e in spend {
+        if e.ts >= block_end {
+            let start = e.ts;
             let end = start + WEEKLY_SESSION_MS;
             out.push(CostBucket {
                 start_ts: start,
@@ -1592,10 +1620,7 @@ fn bucket_by_weekly_session(sessions: &[&Session]) -> Vec<CostBucket> {
             block_end = end;
         }
         let bucket = out.last_mut().expect("just pushed");
-        bucket.sessions += 1;
-        bucket.messages += s.message_count as u64;
-        bucket.tokens += s.usage.input + s.usage.output;
-        bucket.cost_usd += s.cost_usd;
+        fill.add(bucket, e);
     }
     out.reverse();
     out
@@ -1625,6 +1650,10 @@ pub fn cost_day_buckets(sessions: &[Session], days: usize) -> Vec<f64> {
     }
     out
 }
+
+/// Days in `CostBreakdown::by_day`: enough to reach the 1st from the 31st, so
+/// month-to-date sums are whole. Readers wanting 30 days take the last 30.
+pub const COST_DAYS: usize = 31;
 
 /// Rolling-window day buckets (oldest → newest), keyed off session start_ts.
 /// Days are bucketed in the user's local timezone so "Today" / "This week"
@@ -2000,12 +2029,49 @@ mod tests {
     /// keeps the "Today" cost from being smaller than the per-message 5h
     /// window (which would otherwise show session cost > today cost).
     #[test]
+    fn repo_detail_bills_a_resumed_session_when_it_spent() {
+        let day_ms = 24 * 60 * 60 * 1000;
+        let now = Utc::now().timestamp_millis();
+        let slot = |ts: i64| ts.div_euclid(SPEND_SLOT_MS) * SPEND_SLOT_MS;
+        let dir = std::env::temp_dir().join(format!("lunopeak-detail-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s.jsonl");
+        let iso = Utc::now().to_rfc3339();
+        std::fs::write(&path, assistant_line(&iso, "claude-sonnet-5-6", 1_000, 100)).unwrap();
+        let mut s = parse_session_file(&path, &[]).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        // Started 40 days ago: $5 then, $20 three days ago, $30 now.
+        s.project_name = Some("demo".into());
+        s.start_ts = now - 40 * day_ms;
+        s.message_count = 7;
+        s.cost_usd = 55.0;
+        s.cost_by_slot = SlotSpend::from([
+            (slot(now - 40 * day_ms), 5.0),
+            (slot(now - 3 * day_ms), 20.0),
+            (slot(now), 30.0),
+        ]);
+
+        let d = repo_cost_detail(&[s], "demo");
+        assert_eq!((d.totals.sessions, d.totals.messages, d.totals.cost_usd), (1, 7, 50.0));
+        assert_eq!(d.by_day.iter().map(|b| b.sessions).sum::<u32>(), 2);
+        for buckets in [&d.by_day, &d.by_week, &d.by_five_hour, &d.by_weekly_session] {
+            assert_eq!(buckets.iter().map(|b| b.cost_usd).sum::<f64>(), 50.0);
+            assert_eq!(buckets.iter().map(|b| b.messages).sum::<u64>(), 7);
+        }
+        // One 7-day window holds both; the session counts once in it.
+        assert_eq!(d.by_weekly_session.len(), 1);
+        assert_eq!(d.by_weekly_session[0].sessions, 1);
+    }
+
+    #[test]
     fn cost_day_buckets_split_session_across_midnight() {
         let today = Local::now().date_naive();
         let yesterday = today - ChronoDuration::days(1);
 
         let mut cost_by_day = BTreeMap::new();
         cost_by_day.insert(yesterday, 100.0);
+        // On the 31st, this is the 1st.
+        cost_by_day.insert(today - ChronoDuration::days(30), 7.0);
         cost_by_day.insert(today, 50.0);
 
         let session = Session {
@@ -2034,6 +2100,9 @@ mod tests {
             files_edited: BTreeMap::new(),
             bash_commands: BTreeMap::new(),
         };
+
+        let month = costs(std::slice::from_ref(&session)).by_day;
+        assert_eq!((month.len(), month[0], month[30]), (31, 7.0, 50.0));
 
         let buckets = cost_day_buckets(&[session], 30);
         assert_eq!(buckets.len(), 30);

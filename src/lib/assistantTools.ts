@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Session } from "@/types/api";
+import type { CostBreakdown, Session } from "@/types/api";
 
 /**
  * Tool definitions sent to Anthropic. Each name maps to an executor below.
@@ -83,7 +83,11 @@ type ToolName = (typeof TOOLS)[number]["name"];
 const HANDLERS: Record<ToolName, () => Promise<unknown>> = {
   list_repos: () => invoke("scan_repos"),
   session_stats: () => invoke("get_session_stats"),
-  cost_breakdown: () => invoke("get_costs"),
+  // `byDay` runs to 31 days for month-to-date sums; the tool promises 30.
+  cost_breakdown: async () => {
+    const costs = await invoke<CostBreakdown>("get_costs");
+    return { ...costs, byDay: costs.byDay.slice(-30) };
+  },
   hygiene_issues: () => invoke("get_hygiene"),
   active_processes: () => invoke("get_active_processes"),
   recent_sessions: async () => {

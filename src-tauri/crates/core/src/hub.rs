@@ -75,7 +75,7 @@ pub struct MachineCost {
     pub host: Option<String>,
     pub total_usd: f64,
     pub sessions: usize,
-    /// Spend per local calendar day for the last 30 days, oldest → newest.
+    /// Spend per local calendar day for the last 31 days, oldest → newest.
     pub by_day: Vec<f64>,
 }
 
@@ -102,7 +102,7 @@ pub fn machine_costs(local: &[Session], remote: &[Session]) -> MachineCosts {
         host,
         total_usd: sessions.iter().map(|s| s.cost_usd).sum(),
         sessions: sessions.len(),
-        by_day: crate::scanners::sessions::cost_day_buckets(sessions, 30),
+        by_day: crate::scanners::sessions::cost_day_buckets(sessions, crate::scanners::sessions::COST_DAYS),
     };
     let mut others: Vec<MachineCost> = by_host
         .iter()

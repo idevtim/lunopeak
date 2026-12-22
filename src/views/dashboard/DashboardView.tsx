@@ -652,7 +652,7 @@ function ActivityCard({ activity }: { activity: number[] }) {
       <div className="flex items-baseline gap-5">
         <div className="flex flex-1 flex-col gap-0.5">
           <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Activity</span>
-          <span className="text-xs text-zinc-500 dark:text-zinc-400">Sessions and commits per day, last 30 days</span>
+          <span className="text-xs text-zinc-500 dark:text-zinc-400">Agent sessions per day, last 30 days</span>
         </div>
         <ActivityStat value={formatCount(trend.today)} label="today" />
         <ActivityStat value={formatCount(trend.last7)} label="this week" />
@@ -674,7 +674,7 @@ function ActivityCard({ activity }: { activity: number[] }) {
         <ActivityBars activity={activity} max={trend.max} />
       ) : (
         <p className="m-0 flex h-[130px] items-center justify-center text-[12.5px] text-zinc-500 dark:text-zinc-400">
-          No activity in the last 30 days.
+          No agent sessions in the last 30 days.
         </p>
       )}
       <div className="flex justify-between text-[11.5px] text-zinc-500 dark:text-zinc-400">
@@ -693,7 +693,7 @@ function ActivityCardSkeleton() {
       <div className="flex items-baseline gap-5">
         <div className="flex flex-1 flex-col gap-0.5">
           <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Activity</span>
-          <span className="text-xs text-zinc-500 dark:text-zinc-400">Sessions and commits per day, last 30 days</span>
+          <span className="text-xs text-zinc-500 dark:text-zinc-400">Agent sessions per day, last 30 days</span>
         </div>
         <Skeleton className="h-9 w-12" />
         <Skeleton className="h-9 w-14" />
@@ -718,8 +718,12 @@ function ActivityStat({ value, label, className }: { value: string; label: strin
 /** 30-day bars with today's (rightmost) bar in green. */
 function ActivityBars({ activity, max }: { activity: number[]; max: number }) {
   const [hovered, setHovered] = useState<number | null>(null);
-  const todayMs = new Date().setHours(0, 0, 0, 0);
-  const dayMs = 24 * 60 * 60 * 1000;
+  // Calendar days, not 24-hour steps: those slip a day across a clock change.
+  const dateOf = (daysAgo: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() - daysAgo);
+    return d;
+  };
   return (
     <div
       className="relative flex h-[130px] items-end gap-1"
@@ -732,7 +736,7 @@ function ActivityBars({ activity, max }: { activity: number[]; max: number }) {
         const daysAgo = activity.length - 1 - i;
         const dateLabel = isToday
           ? "Today"
-          : new Date(todayMs - daysAgo * dayMs).toLocaleDateString(undefined, {
+          : dateOf(daysAgo).toLocaleDateString(undefined, {
               weekday: "short",
               month: "short",
               day: "numeric",

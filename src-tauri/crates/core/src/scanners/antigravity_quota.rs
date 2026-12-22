@@ -58,12 +58,26 @@ pub fn usage(force: bool) -> Option<ProviderUsage> {
         return None;
     }
     let mut stale = p.clone();
+    clear_expired(&mut stale, chrono::Utc::now().timestamp());
     stale.notice = Some(UsageNotice {
         kind: "staleSource".into(),
         message: "Couldn't reach Antigravity, so this is the last reading".into(),
         retry_at: None,
     });
     Some(stale)
+}
+
+/// A window that has reset since the reading starts over at 0%.
+fn clear_expired(p: &mut ProviderUsage, now_sec: i64) {
+    let windows = [&mut p.five_hour, &mut p.weekly]
+        .into_iter()
+        .chain(p.model_limits.iter_mut().map(|l| &mut l.window));
+    for w in windows {
+        if w.used_percent.is_some() && w.resets_at.is_some_and(|t| t <= now_sec) {
+            w.used_percent = Some(0.0);
+            w.resets_at = None;
+        }
+    }
 }
 
 /// The row shown before the first reading: no meters, just how to get one.
@@ -385,6 +399,11 @@ mod tests {
         assert_eq!(p.five_hour.label.as_deref(), Some("This week · Gemini Models"));
         assert!((p.five_hour.used_percent.unwrap() - 9.4652).abs() < 1e-3);
         assert_eq!(p.five_hour.resets_at, Some(1_796_768_371));
+        let mut stale = p.clone();
+        clear_expired(&mut stale, 1_796_768_370);
+        assert_eq!(stale.five_hour.used_percent, p.five_hour.used_percent);
+        clear_expired(&mut stale, 1_796_768_371);
+        assert_eq!((stale.five_hour.used_percent, stale.five_hour.resets_at), (Some(0.0), None));
         assert!(parse_cli(r#"{"status":"ERROR"}"#).is_none());
         assert!(parse_cli("not json").is_none());
     }

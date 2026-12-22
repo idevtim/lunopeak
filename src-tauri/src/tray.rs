@@ -910,7 +910,10 @@ fn highest_pct_provider<'a>(
 }
 
 fn best_pct(p: &crate::models::ProviderUsage, window: TrayHeadlineWindow) -> f64 {
-    headline_windows(p, window).0 .0.used_percent.unwrap_or(-1.0)
+    // Same fallback as `headline_for`, so the leader is ranked by the percent
+    // it would show.
+    let ((primary, _), (secondary, _)) = headline_windows(p, window);
+    primary.used_percent.or(secondary.used_percent).unwrap_or(-1.0)
 }
 
 /// A usage window and its short menu-bar name.
@@ -1097,6 +1100,19 @@ mod tests {
         assert_eq!(lead.provider, "claude");
         let lead = highest_pct_provider(&providers, TrayHeadlineWindow::Weekly).unwrap();
         assert_eq!(lead.provider, "codex");
+    }
+
+    /// A weekly-only plan has no 5h percent; it still ranks by its weekly one.
+    #[test]
+    fn auto_leader_counts_weekly_only_plans() {
+        let mut codex = provider("codex", 0.0, 40.0, None);
+        codex.five_hour.used_percent = None;
+        let mut waiting = provider("antigravity", 0.0, 0.0, None);
+        waiting.five_hour.used_percent = None;
+        waiting.weekly.used_percent = None;
+        let claude = provider("claude", 2.0, 30.0, None);
+        let lead = highest_pct_provider(&[&codex, &waiting, &claude], TrayHeadlineWindow::FiveHour);
+        assert_eq!(lead.unwrap().provider, "codex");
     }
 
     #[test]

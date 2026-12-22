@@ -6,6 +6,7 @@ import { ProviderIcon } from "@/components/ui/ProviderIcon";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { Switch } from "@/components/ui/Switch";
 import { useInstalledAgents } from "@/hooks/useInstalledAgents";
+import { useNumberDraft } from "@/hooks/useNumberDraft";
 import { usePlatform } from "@/hooks/usePlatform";
 import { getAppVersion } from "@/lib/diagnostics";
 import { queries } from "@/lib/queries";
@@ -650,6 +651,7 @@ function BudgetInput({
   value: number;
   onChange: (v: number) => void;
 }) {
+  const input = useNumberDraft(value, onChange);
   return (
     <label className="flex min-w-0 flex-col gap-1">
       <span className="text-[11px] text-zinc-500 dark:text-zinc-400">{label}</span>
@@ -659,8 +661,7 @@ function BudgetInput({
           type="number"
           min={0}
           step="1"
-          value={value}
-          onChange={(e) => onChange(Math.max(0, Number(e.target.value) || 0))}
+          {...input}
           className="min-w-0 flex-1 bg-transparent tabular-nums text-zinc-900 focus:outline-none dark:text-zinc-100"
         />
       </span>

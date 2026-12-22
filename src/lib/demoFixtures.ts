@@ -403,7 +403,7 @@ export const costs: CostBreakdown = {
     hosts: [],
     onThisMachine: true,
   })),
-  byDay: Array.from({ length: 30 }, (_, i) => {
+  byDay: Array.from({ length: 31 }, (_, i) => {
     const dow = i % 7;
     const isWeekend = dow === 5 || dow === 6;
     return Number(((isWeekend ? 2.5 : 12.0 + (i % 5) * 1.2)).toFixed(2));
@@ -428,7 +428,7 @@ export function repoCostDetail(repoKey: string) {
     const start = startOfTodayLocal - dayIdx * dayMs;
     const end = start + dayMs;
     const date = new Date(start);
-    const cost = costs.byDay[i] ?? 0;
+    const cost = costs.byDay.slice(-30)[i] ?? 0;
     const ratio = target.costUsd / Math.max(0.0001, costs.totalUsd);
     const repoCost = cost * (ratio * 6);
     return {

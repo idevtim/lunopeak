@@ -1,7 +1,7 @@
 use crate::models::TokenUsage;
 
 /// Anthropic public list prices in USD per **1M tokens**. Audited in full
-/// against platform.claude.com/docs/en/about-claude/pricing on 2026-10-07 —
+/// against platform.claude.com/docs/en/about-claude/pricing on 2026-12-21 —
 /// update whenever pricing shifts.
 struct Price {
     input: f64,
@@ -64,11 +64,11 @@ const OPUS_MODERN: Price = Price {
     cache_creation_1h: 10.0,
 };
 
-// Opus 5.5 succeeds Opus 5 at a lower price: $4 / $20 per 1M, 5m write $5
+// Opus 5.5 and Opus 5.6 (same price) succeed Opus 5 at a lower one: $4 / $20 per 1M, 5m write $5
 // (1.25×), 1h write $8 (2×), and cache reads at $0.20 — 0.05× input rather
-// than the standard 0.1×, so like Fable 5.1 it reports a cache-read saving.
-// Flat across its full 1M context, same as Opus 5.
-const OPUS_5_5: Price = Price {
+// than the standard 0.1×, so like Fable 5.1 they report a cache-read saving.
+// Flat across the full 1M context, same as Opus 5.
+const OPUS_5_5_PLUS: Price = Price {
     input: 4.0,
     output: 20.0,
     cache_read: 0.20,
@@ -94,11 +94,10 @@ const SONNET: Price = Price {
     cache_creation_1h: 6.0,
 };
 
-// Sonnet 5 and Sonnet 5.5: $2 / $10, with the standard 0.1× / 1.25× / 2× cache
+// Sonnet 5: $2 / $10, with the standard 0.1× / 1.25× / 2× cache
 // multipliers. Sonnet 5 launched at this price as an "introductory" rate due
 // to revert to $3 / $15 on 2026-09-01; Anthropic cancelled that increase, so
 // it is simply the price now, for every date.
-//
 const SONNET_5: Price = Price {
     input: 2.0,
     output: 10.0,
@@ -107,10 +106,10 @@ const SONNET_5: Price = Price {
     cache_creation_1h: 4.0,
 };
 
-// Sonnet 5.5: Sonnet 5's rates, with cache reads at $0.10 (0.05×). The
+// Sonnet 5.5 and 5.6: Sonnet 5's rates, with cache reads at $0.10 (0.05×). The
 // pricing page's table used to say $0.20 while its caching section said
 // $0.10; the table reads $0.10 too as of 2026-12-02.
-const SONNET_5_5: Price = Price {
+const SONNET_5_5_PLUS: Price = Price {
     input: 2.0,
     output: 10.0,
     cache_read: 0.10,
@@ -170,26 +169,31 @@ fn is_opus_modern(m: &str) -> bool {
 /// Opus 5 (any snapshot). Shares the modern $5 / $25 rates but has no
 /// published extended-context tier, so it never takes the >200k premium.
 /// Safe against Opus 4.5: `opus-5` is not a substring of `opus-4-5`. Also
-/// matches Opus 5.5, so `lookup` checks `is_opus_5_5` first.
+/// matches Opus 5.5 and 5.6, so `lookup` checks `is_opus_5_5_plus` first.
 fn is_opus_5(m: &str) -> bool {
     m.contains("opus-5")
 }
 
-/// Opus 5.5 (any snapshot). The dotted form covers slugs that survive a
-/// display round-trip ("claude-opus-5.5").
-fn is_opus_5_5(m: &str) -> bool {
-    m.contains("opus-5-5") || m.contains("opus-5.5")
+/// Opus 5.5 or 5.6 (any snapshot) — they share a price. The dotted form covers
+/// slugs that survive a display round-trip ("claude-opus-5.5").
+fn is_opus_5_5_plus(m: &str) -> bool {
+    ["opus-5-5", "opus-5.5", "opus-5-6", "opus-5.6"]
+        .iter()
+        .any(|v| m.contains(v))
 }
 
-/// Sonnet 5 and 5.5 (any snapshot) — they share a price. Safe against Sonnet
-/// 4.5: `sonnet-5` is not a substring of `sonnet-4-5`.
+/// Sonnet 5 (any snapshot). Safe against Sonnet 4.5: `sonnet-5` is not a
+/// substring of `sonnet-4-5`. Also matches Sonnet 5.5 and 5.6, so `lookup`
+/// checks `is_sonnet_5_5_plus` first.
 fn is_sonnet_5(m: &str) -> bool {
     m.contains("sonnet-5")
 }
 
-/// Sonnet 5.5 (any snapshot), dashed or dotted.
-fn is_sonnet_5_5(m: &str) -> bool {
-    m.contains("sonnet-5-5") || m.contains("sonnet-5.5")
+/// Sonnet 5.5 or 5.6 (any snapshot), dashed or dotted — they share a price.
+fn is_sonnet_5_5_plus(m: &str) -> bool {
+    ["sonnet-5-5", "sonnet-5.5", "sonnet-5-6", "sonnet-5.6"]
+        .iter()
+        .any(|v| m.contains(v))
 }
 
 /// Haiku 5.5 (any snapshot). The dotted form covers slugs that survive a
@@ -234,8 +238,8 @@ fn lookup(m: &str) -> Price {
             FABLE
         }
     } else if m.contains("opus") {
-        if is_opus_5_5(m) {
-            OPUS_5_5
+        if is_opus_5_5_plus(m) {
+            OPUS_5_5_PLUS
         } else if is_opus_5(m) || is_opus_modern(m) {
             OPUS_MODERN
         } else {
@@ -251,8 +255,8 @@ fn lookup(m: &str) -> Price {
         } else {
             HAIKU_LEGACY
         }
-    } else if is_sonnet_5_5(m) {
-        SONNET_5_5
+    } else if is_sonnet_5_5_plus(m) {
+        SONNET_5_5_PLUS
     } else if is_sonnet_5(m) {
         SONNET_5
     } else {
@@ -290,14 +294,31 @@ pub fn cost_of(model: &str, usage: &TokenUsage, _ts_millis: Option<i64>) -> f64 
         + (cache_1h as f64) * p.cache_creation_1h / m
 }
 
+/// [`cost_of`] for a turn whose transcript says which speed it ran at
+/// (`usage.speed`: "standard" or "fast"). Fast mode bills every bucket, cache
+/// included, at twice the standard rate on the models that offer it. A "fast"
+/// turn on any other model keeps the standard rate, since no fast price is
+/// published for it.
+pub fn cost_at_speed(
+    model: &str,
+    usage: &TokenUsage,
+    speed: Option<&str>,
+    ts_millis: Option<i64>,
+) -> f64 {
+    let m = model.to_ascii_lowercase();
+    let doubled = speed == Some("fast") && (is_opus_5(&m) || is_fable_or_mythos_5_2(&m));
+    cost_of(model, usage, ts_millis) * if doubled { 2.0 } else { 1.0 }
+}
+
 /// USD saved on `cache_read_tokens` by the discounted cache-read rate the
 /// model carries, versus what the same tokens would have cost on the standard
 /// 0.1× rate for its tier. Returns 0.0 for every model that doesn't carry a
 /// discount, so callers can total it unconditionally.
 ///
-/// Today five models qualify: Fable 5.2 and Mythos 5.2 ($0.20 per 1M against
+/// Today eight models qualify: Fable 5.2 and Mythos 5.2 ($0.20 per 1M against
 /// the $0.80 standard for their tier), Fable 5.1 and Mythos 5.1 ($0.25 against
-/// $1.00), and Opus 5.5 ($0.20 against $0.40).
+/// $1.00), Opus 5.5 and 5.6 ($0.20 against $0.40), and Sonnet 5.5 and 5.6
+/// ($0.10 against $0.20).
 /// Keeping the comparison in this module means the UI never has to hard-code
 /// a rate to describe the saving.
 pub fn cache_read_savings_usd(model: &str, cache_read_tokens: u64) -> f64 {
@@ -1002,6 +1023,34 @@ mod tests {
             0.10,
         );
         approx(cost_of("claude-sonnet-5", &usage(0, 0, 1_000_000, 0, 0), None), 0.20);
+    }
+
+    #[test]
+    fn opus_and_sonnet_5_6_match_5_5() {
+        let every_bucket = usage(1_000_000, 1_000_000, 1_000_000, 2_000_000, 1_000_000);
+        // Opus: 4 + 20 + 0.20 + 5 + 8. Sonnet: 2 + 10 + 0.10 + 2.50 + 4.
+        for id in ["claude-opus-5-6", "claude-opus-5.6", "claude-opus-5-6[1m]"] {
+            approx(cost_of(id, &every_bucket, None), 37.20);
+            approx(cache_read_savings_usd(id, 1_000_000), 0.20);
+        }
+        for id in ["claude-sonnet-5-6", "claude-sonnet-5.6", "claude-sonnet-5-6[1m]"] {
+            approx(cost_of(id, &every_bucket, None), 18.60);
+            approx(cache_read_savings_usd(id, 1_000_000), 0.10);
+        }
+    }
+
+    #[test]
+    fn fast_mode_doubles_every_bucket() {
+        let u = usage(1_000_000, 1_000_000, 1_000_000, 0, 0);
+        // Opus 5.5 / 5.6 fast: $8 + $40 + $0.40. Fable 5.2: $16 + $80 + $0.40.
+        approx(cost_at_speed("claude-opus-5-6", &u, Some("fast"), None), 48.40);
+        approx(cost_at_speed("claude-opus-5-5", &u, Some("fast"), None), 48.40);
+        approx(cost_at_speed("claude-fable-5-2", &u, Some("fast"), None), 96.40);
+        for speed in [None, Some("standard")] {
+            approx(cost_at_speed("claude-opus-5-6", &u, speed, None), 24.20);
+        }
+        // No published fast price: the standard rate stands.
+        approx(cost_at_speed("claude-sonnet-5-6", &u, Some("fast"), None), 12.10);
     }
 
     #[test]

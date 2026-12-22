@@ -1,5 +1,6 @@
 use crate::models::{ApiKeys, Settings};
 use anyhow::{Context, Result};
+use lunopeak_core::node_wire::replace_file;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
 
@@ -25,6 +26,7 @@ pub fn ensure_config_dir(app: &AppHandle) -> Result<()> {
 pub fn load(app: &AppHandle) -> Result<Settings> {
     let path = config_dir(app)?.join(SETTINGS_FILE);
     let fresh_install = !path.exists();
+    let mut unreadable = false;
     let mut settings: Settings = if fresh_install {
         let mut s = Settings::default();
         // Sentinel for the frontend's one-time Ollama probe. Cleared after
@@ -33,7 +35,17 @@ pub fn load(app: &AppHandle) -> Result<Settings> {
         s
     } else {
         let raw = std::fs::read_to_string(&path)?;
-        serde_json::from_str(&raw).unwrap_or_default()
+        serde_json::from_str(&raw).unwrap_or_else(|err| {
+            // Run on defaults, but keep the user's file: a copy goes beside
+            // it in case a later save from Settings replaces it.
+            unreadable = true;
+            let bad = path.with_extension("json.bad");
+            if std::fs::read_to_string(&bad).ok().as_deref() != Some(raw.as_str()) {
+                crate::elog!(error, "settings", "couldn't read settings.json: {err}");
+                let _ = std::fs::write(&bad, &raw);
+            }
+            Settings::default()
+        })
     };
 
     // Migrate any keys that older builds wrote into settings.json: move them
@@ -73,14 +85,14 @@ pub fn load(app: &AppHandle) -> Result<Settings> {
         settings.api_keys = read_api_keys();
     }
 
-    if migrated {
+    if migrated && !unreadable {
         ensure_config_dir(app)?;
         let mut sanitized = settings.clone();
         if !agent {
             sanitized.api_keys = ApiKeys::default();
         }
         let raw = serde_json::to_string_pretty(&sanitized)?;
-        std::fs::write(&path, raw)?;
+        replace_file(&path, raw.as_bytes())?;
     }
 
     Ok(settings)
@@ -107,7 +119,7 @@ pub fn save(app: &AppHandle, settings: &Settings) -> Result<()> {
         let mut out = settings.clone();
         out.api_keys = on_disk;
         let raw = serde_json::to_string_pretty(&out)?;
-        std::fs::write(&path, raw)?;
+        replace_file(&path, raw.as_bytes())?;
         return Ok(());
     }
     write_keychain_value("anthropic", settings.api_keys.anthropic.as_deref())?;
@@ -118,7 +130,7 @@ pub fn save(app: &AppHandle, settings: &Settings) -> Result<()> {
     let mut sanitized = settings.clone();
     sanitized.api_keys = ApiKeys::default();
     let raw = serde_json::to_string_pretty(&sanitized)?;
-    std::fs::write(&path, raw)?;
+    replace_file(&path, raw.as_bytes())?;
     Ok(())
 }
 
