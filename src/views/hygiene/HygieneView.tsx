@@ -209,8 +209,8 @@ function buildRows(issues: HygieneIssue[]): Row[] {
             key: `env-${i.repoPath}`,
             kind,
             severity,
-            title: `.env in ${i.repoName ?? "a repo"} isn't ignored by git`,
-            detail: "Its secrets could end up in a commit",
+            title: `.env in ${i.repoName ?? "a repo"} isn't protected`,
+            detail: "Git tracks it or doesn't ignore it, so its secrets could end up in a commit",
             action: <GoAction route="env" label="Review" />,
           });
         }
