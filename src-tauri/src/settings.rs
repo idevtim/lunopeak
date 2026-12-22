@@ -23,6 +23,13 @@ pub fn ensure_config_dir(app: &AppHandle) -> Result<()> {
     Ok(())
 }
 
+/// When `settings.json` last changed on disk. The window and the menu-bar
+/// agent are separate processes that both write it, so a cached copy is only
+/// good while this stays the same.
+pub fn modified(app: &AppHandle) -> Option<std::time::SystemTime> {
+    std::fs::metadata(config_dir(app).ok()?.join(SETTINGS_FILE)).ok()?.modified().ok()
+}
+
 pub fn load(app: &AppHandle) -> Result<Settings> {
     let path = config_dir(app)?.join(SETTINGS_FILE);
     let fresh_install = !path.exists();

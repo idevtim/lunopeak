@@ -168,19 +168,23 @@ pub struct SettingsCache(Arc<Mutex<SettingsCacheInner>>);
 #[derive(Default)]
 struct SettingsCacheInner {
     cached_at: Option<Instant>,
+    modified: Option<std::time::SystemTime>,
     settings: Option<Settings>,
 }
 
 impl SettingsCache {
     pub fn load(&self, app: &AppHandle) -> Result<Settings, String> {
         let mut inner = self.0.lock().unwrap();
+        // The window and the menu-bar agent both write the file.
+        let modified = settings::modified(app);
         if let (Some(t), Some(s)) = (inner.cached_at, &inner.settings) {
-            if t.elapsed() < SETTINGS_CACHE_TTL {
+            if t.elapsed() < SETTINGS_CACHE_TTL && inner.modified == modified {
                 return Ok(s.clone());
             }
         }
         let s = settings::load(app).map_err(|e| e.to_string())?;
         inner.cached_at = Some(Instant::now());
+        inner.modified = modified;
         inner.settings = Some(s.clone());
         Ok(s)
     }
