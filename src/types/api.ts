@@ -300,6 +300,7 @@ export type StatuslineSegmentId =
   | "modelLimits"
   | "sessionCost"
   | "todayCost"
+  | "effort"
   | "model"
   | "folder"
   | "branch";

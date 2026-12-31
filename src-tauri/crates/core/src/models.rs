@@ -423,6 +423,8 @@ pub enum StatuslineSegmentId {
     ModelLimits,
     SessionCost,
     TodayCost,
+    /// The session's reasoning effort (`/effort`), e.g. "high".
+    Effort,
     Model,
     Folder,
     Branch,
@@ -433,13 +435,14 @@ pub enum StatuslineSegmentId {
 
 impl StatuslineSegmentId {
     /// Every known segment in default display order.
-    pub const ALL: [StatuslineSegmentId; 9] = [
+    pub const ALL: [StatuslineSegmentId; 10] = [
         Self::Context,
         Self::FiveHour,
         Self::Weekly,
         Self::ModelLimits,
         Self::SessionCost,
         Self::TodayCost,
+        Self::Effort,
         Self::Model,
         Self::Folder,
         Self::Branch,

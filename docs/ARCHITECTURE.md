@@ -134,9 +134,9 @@ That token is **read, never refreshed**: refresh tokens rotate, and spending one
 
 ## Terminal status line
 
-`src-tauri/crates/core/src/statusline.rs` backs both halves of `Settings → Terminal`.
+`src-tauri/crates/core/src/statusline.rs` backs both halves of `Settings → Editors & terminal`.
 
-**Claude Code** runs a user-configured command on every repaint and pipes it the session as JSON on stdin. The app binary doubles as that command — `main.rs` intercepts `argv[1] == "statusline"` before the Tauri runtime starts and exits through `statusline_cli`, so the same executable serves the GUI and the status line. One line comes back: context fill, the plan's 5h / weekly windows, per-model weekly caps, and cost. Everything is read from stdin or from files the app already keeps on disk, so a repaint never hits the network.
+**Claude Code** runs a user-configured command on every repaint and pipes it the session as JSON on stdin. The app binary doubles as that command — `main.rs` intercepts `argv[1] == "statusline"` before the Tauri runtime starts and exits through `statusline_cli`, so the same executable serves the GUI and the status line. One line comes back: context fill, the plan's 5h / weekly windows, per-model weekly caps, cost, and reasoning effort (`effort.level`). Everything is read from stdin or from files the app already keeps on disk, so a repaint never hits the network.
 
 Each run also records that session's **authoritative** context window under `contexts_dir()`, keyed by session id. Transcripts don't carry the window size, so `scanners::live` otherwise infers it from the model name via `claude_context_window` (1M for the Fable, Mythos, Opus 5, Sonnet 5 and Haiku 5 families, plus Opus 4.6-4.8, Sonnet 4.6, and any model tagged `[1m]`; 200K for older models; anything already past 200K is treated as 1M whatever the model says). With a record on disk it uses the number Claude Code itself reported.
 

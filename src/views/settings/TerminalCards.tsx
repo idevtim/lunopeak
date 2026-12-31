@@ -359,6 +359,7 @@ const SEGMENT_META: Record<StatuslineSegmentId, { label: string; hint: string }>
   modelLimits: { label: "Model limits", hint: "Separate weekly caps like Fable" },
   sessionCost: { label: "Session cost", hint: "What this session has cost so far" },
   todayCost: { label: "Today's cost", hint: "All tools today, while LunoPeak is running" },
+  effort: { label: "Effort", hint: "The reasoning effort set with /effort, on models that have it" },
   model: { label: "Model", hint: "The model this session is on" },
   folder: { label: "Folder", hint: "The session's working folder" },
   branch: { label: "Git branch", hint: "Current branch, or commit when detached" },

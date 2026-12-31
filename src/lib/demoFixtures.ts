@@ -897,6 +897,10 @@ export function previewStatusline(prefs: StatuslinePrefs): StatuslineSpan[] {
       { text: "$4.21", tone: "plain" },
       { text: " today", tone: "dim" },
     ],
+    effort: [
+      { text: "effort ", tone: "dim" },
+      { text: "high", tone: "plain" },
+    ],
     model: [{ text: "Opus 5.5", tone: "plain" }],
     folder: [{ text: "northstar-web", tone: "plain" }],
     branch: [
