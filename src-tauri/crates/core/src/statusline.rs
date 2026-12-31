@@ -4,7 +4,7 @@
 //! it the session as JSON on stdin (code.claude.com/docs/en/statusline). The
 //! app binary doubles as that command — `LunoPeak statusline` — and prints one
 //! line: context fill, the plan's 5h / weekly windows, per-model weekly caps
-//! (Fable), and cost. Everything comes from stdin or from files the app already
+//! (Fable), cost, and reasoning effort. Everything comes from stdin or from files the app already
 //! keeps on disk, so a repaint never touches the network.
 //!
 //! Each run also records the session's *authoritative* context window, keyed
@@ -443,6 +443,21 @@ pub fn render_spans(
                     pieces.push(piece(prefs, move |l| {
                         l.plain(usd(t));
                         l.dim(" today");
+                    }));
+                }
+            }
+            StatuslineSegmentId::Effort => {
+                // Absent when the model has no effort setting.
+                if let Some(e) = input
+                    .get("effort")
+                    .and_then(|e| e.get("level"))
+                    .and_then(Value::as_str)
+                    .filter(|e| !e.is_empty())
+                    .map(str::to_string)
+                {
+                    pieces.push(piece(prefs, move |l| {
+                        l.dim("effort ");
+                        l.plain(e);
                     }));
                 }
             }
@@ -1439,7 +1454,8 @@ pub fn preview(prefs: &StatuslinePrefs) -> Vec<StatuslineSpan> {
             "five_hour": { "used_percentage": extras.five_hour.map_or(41.0, |w| w.pct), "resets_at": now + 2 * 3600 },
             "seven_day": { "used_percentage": extras.seven_day.map_or(28.0, |w| w.pct), "resets_at": now + 4 * 86_400 }
         },
-        "cost": { "total_cost_usd": 1.2 }
+        "cost": { "total_cost_usd": 1.2 },
+        "effort": { "level": "high" }
     });
     render_spans(&sample, &extras, &prefs.clone().normalized())
 }
@@ -1544,7 +1560,8 @@ mod tests {
                 "five_hour": { "used_percentage": 41.0, "resets_at": now_secs() + 7200 },
                 "seven_day": { "used_percentage": 88.0, "resets_at": now_secs() + 3 * 86_400 }
             },
-            "cost": { "total_cost_usd": 1.2 }
+            "cost": { "total_cost_usd": 1.2 },
+            "effort": { "level": "high" }
         })
     }
 
@@ -1575,7 +1592,7 @@ mod tests {
         ));
         assert_eq!(
             line,
-            "/{o,o}\\ ctx ▓▓▓░░░░░░░ 34% 340K/1M │ 5h 41% │ wk 88% ↻3d │ Fable 63% │ $1.20 │ $4.21 today"
+            "/{o,o}\\ ctx ▓▓▓░░░░░░░ 34% 340K/1M │ 5h 41% │ wk 88% ↻3d │ Fable 63% │ $1.20 │ $4.21 today │ effort high"
         );
     }
 
@@ -1656,7 +1673,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        // Weekly, Fable and both costs have no data here and drop out.
+        // Weekly, Fable, both costs and effort have no data here and drop out.
         assert_eq!(
             text(&render_spans(&input, &extras, &StatuslinePrefs::default())),
             "/{o,o}\\ ctx — │ 5h 12%"

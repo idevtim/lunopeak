@@ -1,6 +1,6 @@
 [package]
 name = "lunopeak"
-version = "3.0.3"
+version = "3.0.4"
 description = "Your AI dev environment, at a glance."
 authors = ["iDEVTim"]
 license = "MIT"

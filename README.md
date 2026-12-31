@@ -4,7 +4,7 @@
 
 # LunoPeak
 
-![Version](https://img.shields.io/badge/version-3.0.3-blue.svg)
+![Version](https://img.shields.io/badge/version-3.0.4-blue.svg)
 ![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey.svg)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Sponsor](https://img.shields.io/badge/sponsor-%E2%9D%A4-ff69b4.svg)](https://github.com/sponsors/idevtim)
@@ -58,7 +58,7 @@ See the agents, history and spend of your other computers next to this one's: a 
 - **Dashboard** — every active repo, session, and agent at a glance
 - **Assistant** — built-in chat with full awareness of your environment, across Anthropic, OpenAI, Gemini, xAI, and local Ollama models
 - **Menu bar** — every provider's plan limits on one screen, live sessions with context fill, update badge, and its own settings
-- **Terminal** — context fill, plan limits, and cost in your Claude Code status line, led by an owl that flaps while Claude is working; built-in items for Codex
+- **Terminal** — context fill, plan limits, cost, and reasoning effort in your Claude Code status line, led by an owl that flaps while Claude is working; built-in items for Codex
 - **⌘K** — jump to any page or action from anywhere
 
 ### Activity & Sessions

@@ -9,6 +9,7 @@ export const defaultStatuslinePrefs: StatuslinePrefs = {
     { id: "modelLimits", enabled: true },
     { id: "sessionCost", enabled: true },
     { id: "todayCost", enabled: true },
+    { id: "effort", enabled: true },
     { id: "model", enabled: false },
     { id: "folder", enabled: false },
     { id: "branch", enabled: false },
